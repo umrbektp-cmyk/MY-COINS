@@ -485,10 +485,15 @@ function AdminGroups({ db, refresh }) {
   const [adding, setAdding] = useState(false);
   const [gName, setGName] = useState(""); const [gBranch, setGBranch] = useState("Yangiariq");
   const [open, setOpen] = useState(null);
+  const [editing, setEditing] = useState(null); // group id being renamed
+  const [eName, setEName] = useState(""); const [eBranch, setEBranch] = useState("Yangiariq");
   const totalStudents = db.students.length;
   const byBranch = {}; db.students.forEach((s) => { const b = db.groups.find((g) => g.id === s.group_id)?.branch || "—"; byBranch[b] = (byBranch[b] || 0) + 1; });
   const create = async () => { if (!gName.trim()) return; await api.createGroup({ name: gName.trim(), branch: gBranch }); setGName(""); setAdding(false); await refresh(); };
   const rm = async (sid) => { await api.removeStudent(sid); await refresh(); };
+  const startEdit = (g) => { setEditing(g.id); setEName(g.name); setEBranch(g.branch); };
+  const saveEdit = async () => { if (!eName.trim()) return; await api.renameGroup(editing, eName.trim(), eBranch); setEditing(null); await refresh(); };
+  const delGroup = async (g) => { await api.deleteGroup(g.id); setOpen(null); await refresh(); };
   return (
     <div style={{ padding: 20 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}><div style={{ fontSize: 16, fontWeight: 500 }}>Groups</div><button onClick={() => setAdding((a) => !a)} style={solidBtnSm}><Plus size={15} /> New group</button></div>
@@ -498,8 +503,28 @@ function AdminGroups({ db, refresh }) {
       </div>
       {adding && <div style={{ ...cardStyle, padding: 14, marginBottom: 12 }}><input placeholder="Group name" value={gName} onChange={(e) => setGName(e.target.value)} style={inputStyle} /><div style={{ margin: "8px 0" }}><Select value={gBranch} onChange={setGBranch} opts={[["Yangiariq", "Yangiariq"], ["Chiqirchi", "Chiqirchi"]]} /></div><button onClick={create} style={solidBtn}>Create group</button></div>}
       {db.groups.map((g) => { const roster = db.students.filter((s) => s.group_id === g.id); const isOpen = open === g.id;
-        return <div key={g.id} style={{ ...cardStyle, marginBottom: 10, overflow: "hidden" }}><div onClick={() => setOpen(isOpen ? null : g.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 16px", cursor: "pointer" }}><div><div style={{ fontSize: 15, fontWeight: 500 }}>{g.name}</div><div style={{ fontSize: 12, color: C.muted }}>{g.branch} · {roster.length} students</div></div><ChevronDown size={18} color={C.muted} style={{ transform: isOpen ? "rotate(180deg)" : "none" }} /></div>
-          {isOpen && <div style={{ borderTop: `0.5px solid ${C.line}` }}>{roster.map((s) => <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px", borderBottom: `0.5px solid ${C.line}` }}><div style={{ width: 28, height: 28, borderRadius: "50%", background: "#E4E6E9", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.ink2 }}>{initials(s.name)}</div><span style={{ flex: 1, fontSize: 14 }}>{s.name}</span><span style={{ fontSize: 12, color: C.muted, marginRight: 4 }}>{s.balance}</span><button onClick={() => rm(s.id)} style={ghostBtnSm}><X size={15} color={C.red} /></button></div>)}{roster.length === 0 && <Empty msg="No students yet." />}</div>}
+        return <div key={g.id} style={{ ...cardStyle, marginBottom: 10, overflow: "hidden" }}>
+          {editing === g.id ? (
+            <div style={{ padding: 14 }}>
+              <input value={eName} onChange={(e) => setEName(e.target.value)} style={inputStyle} />
+              <div style={{ margin: "8px 0" }}><Select value={eBranch} onChange={setEBranch} opts={[["Yangiariq", "Yangiariq"], ["Chiqirchi", "Chiqirchi"]]} /></div>
+              <div style={{ display: "flex", gap: 8 }}><button onClick={saveEdit} style={{ ...solidBtn, flex: 1 }}>Save</button><button onClick={() => setEditing(null)} style={{ ...ghostBtn, flex: 1 }}>Cancel</button></div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 16px" }}>
+              <div onClick={() => setOpen(isOpen ? null : g.id)} style={{ cursor: "pointer", flex: 1 }}><div style={{ fontSize: 15, fontWeight: 500 }}>{g.name}</div><div style={{ fontSize: 12, color: C.muted }}>{g.branch} · {roster.length} students</div></div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button onClick={() => startEdit(g)} style={ghostBtnSm}><Pencil size={14} color={C.ink2} /></button>
+                <ChevronDown size={18} color={C.muted} onClick={() => setOpen(isOpen ? null : g.id)} style={{ cursor: "pointer", transform: isOpen ? "rotate(180deg)" : "none" }} />
+              </div>
+            </div>
+          )}
+          {isOpen && editing !== g.id && <div style={{ borderTop: `0.5px solid ${C.line}` }}>
+            {roster.map((s) => <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px", borderBottom: `0.5px solid ${C.line}` }}><div style={{ width: 28, height: 28, borderRadius: "50%", background: "#E4E6E9", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.ink2 }}>{initials(s.name)}</div><span style={{ flex: 1, fontSize: 14 }}>{s.name}</span><span style={{ fontSize: 12, color: C.muted, marginRight: 4 }}>{s.balance}</span><button onClick={() => rm(s.id)} style={ghostBtnSm}><X size={15} color={C.red} /></button></div>)}
+            {roster.length === 0
+              ? <div style={{ padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}><span style={{ fontSize: 13, color: C.muted }}>No students yet.</span><button onClick={() => delGroup(g)} style={{ ...ghostBtnSm, color: C.red, gap: 5 }}><X size={14} color={C.red} /> Delete group</button></div>
+              : <div style={{ padding: "10px 16px", fontSize: 11, color: C.muted }}>Move or remove all students before this group can be deleted.</div>}
+          </div>}
         </div>;
       })}
     </div>
