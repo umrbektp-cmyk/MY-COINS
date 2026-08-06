@@ -54,19 +54,41 @@ export const createGroup = (g) =>
 export const updateGroupFee = (id, fee, due_day) =>
   supabase.from("mc_groups").update({ fee, due_day }).eq("id", id);
 
+export const renameGroup = (id, name, branch) =>
+  supabase.from("mc_groups").update({ name, branch }).eq("id", id);
+
+export const deleteGroup = (id) => supabase.from("mc_groups").delete().eq("id", id);
+
 export const removeStudent = (id) => supabase.from("mc_students").delete().eq("id", id);
+
+// send a Telegram push via the Netlify function (bot token stays server-side)
+export async function notifyStudent(tgId, text) {
+  if (!tgId) return;
+  try {
+    await fetch("/.netlify/functions/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tg_id: tgId, text }),
+    });
+  } catch (e) { /* notification failure never blocks the award */ }
+}
 
 export async function awardCoins(studentIds, amount, reason, note, awardedBy) {
   const rows = studentIds.map((sid) => ({ student_id: sid, amount, reason, note: note || null, awarded_by: awardedBy || null }));
   const { error } = await supabase.from("mc_ledger").insert(rows);
   if (error) throw error;
   for (const sid of studentIds) {
-    const { data: s } = await supabase.from("mc_students").select("balance,month_coins").eq("id", sid).single();
+    const { data: s } = await supabase.from("mc_students").select("balance,month_coins,tg_id,name").eq("id", sid).single();
     if (!s) continue;
+    const newBalance = s.balance + amount;
     await supabase.from("mc_students").update({
-      balance: s.balance + amount,
+      balance: newBalance,
       month_coins: Math.max(0, s.month_coins + (amount > 0 ? amount : 0)),
     }).eq("id", sid);
+    // ping the student in Telegram
+    const emoji = amount >= 0 ? "🎉" : "⚠️";
+    const verb = amount >= 0 ? `+${amount}` : `${amount}`;
+    await notifyStudent(s.tg_id, `${emoji} <b>${verb} coins</b> — ${reason}\nYour balance: <b>${newBalance}</b>`);
   }
 }
 
