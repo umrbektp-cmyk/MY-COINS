@@ -158,11 +158,12 @@ function StudentApp({ db, identity, refresh }) {
         {tab === "home" && <StudentHome student={student} group={group} ledger={ledger} db={db} go={setTab} />}
         {tab === "board" && <Leaderboard db={db} student={student} />}
         {tab === "earn" && <EarnCoin student={student} db={db} refresh={refresh} />}
+        {tab === "practice" && <Practice student={student} refresh={refresh} />}
         {tab === "auction" && <Auction />}
         {tab === "history" && <CoinHistory student={student} ledger={ledger} back={() => setTab("home")} />}
         {tab === "attend" && <StudentAttendance student={student} db={db} back={() => setTab("home")} />}
       </div>
-      <BottomNav tab={tab} setTab={setTab} items={[["home", "Home", HomeIcon], ["earn", "Earn", MapIcon], ["board", "Ranks", Trophy], ["auction", "Auction", Gavel]]} />
+      <BottomNav tab={tab} setTab={setTab} items={[["home", "Home", HomeIcon], ["earn", "Earn", MapIcon], ["practice", "Practice", BookOpen], ["board", "Ranks", Trophy]]} />
     </>
   );
 }
@@ -290,6 +291,7 @@ function EarnCoin({ student, db, refresh }) {
     const qs = quiz.questions.filter((q) => q.room_id === room.id).sort((a, b) => a.sort_order - b.sort_order);
     const prog = quiz.progress.find((p) => p.room_id === room.id);
     return <RoomPlay student={student} room={room} questions={qs} alreadyDone={!!prog?.completed}
+      onFinish={(correct, total) => api.finishRoom(student.id, room.id, correct, total)}
       back={async () => { setRoom(null); await load(); await refresh(); }} />;
   }
   if (stageId) {
@@ -368,7 +370,7 @@ function StageRooms({ stage, rooms, progress, questions, openRoom, back }) {
   );
 }
 
-function RoomPlay({ student, room, questions, alreadyDone, back }) {
+function RoomPlay({ student, room, questions, alreadyDone, back, onFinish }) {
   const [idx, setIdx] = useState(0);
   const [answers, setAnswers] = useState({});
   const [picked, setPicked] = useState(null);
@@ -386,7 +388,7 @@ function RoomPlay({ student, room, questions, alreadyDone, back }) {
     if (isLast) {
       const correct = questions.filter((qq) => answers[qq.id] === qq.correct).length;
       setBusy(true);
-      const res = await api.finishRoom(student.id, room.id, correct, questions.length);
+      const res = await onFinish(correct, questions.length);
       setResult({ correct, total: questions.length, paid: res.paid });
       setBusy(false); setFinished(true);
     } else { setIdx(idx + 1); setPicked(null); }
@@ -437,6 +439,58 @@ function RoomPlay({ student, room, questions, alreadyDone, back }) {
         );
       })}
       {picked && <button disabled={busy} onClick={next} style={{ ...solidBtn, background: C.amber, color: C.amberInk2, marginTop: 6 }}>{busy ? "Saving…" : isLast ? "Finish" : "Next"} <ArrowRight size={16} /></button>}
+    </div>
+  );
+}
+
+// ---------------- FREESTYLE PRACTICE ----------------
+function Practice({ student, refresh }) {
+  const [data, setData] = useState(null);
+  const [cat, setCat] = useState("grammar");
+  const [topic, setTopic] = useState(null);
+
+  const load = async () => { const d = await api.loadPractice(student.id); setData(d); return d; };
+  useEffect(() => { load(); }, [student.id]);
+
+  if (!data) return <div style={{ padding: 20 }}><Empty msg="Loading…" /></div>;
+
+  if (topic) {
+    const qs = data.questions.filter((q) => q.topic_id === topic.id).sort((a, b) => a.sort_order - b.sort_order);
+    const prog = data.progress.find((p) => p.topic_id === topic.id);
+    return <RoomPlay student={student} room={topic} questions={qs} alreadyDone={!!prog?.completed}
+      onFinish={(correct, total) => api.finishPractice(student.id, topic.id, correct, total)}
+      back={async () => { setTopic(null); await load(); await refresh(); }} />;
+  }
+
+  const topics = data.topics.filter((t) => t.category === cat).sort((a, b) => a.sort_order - b.sort_order);
+  const totalEarned = data.progress.reduce((a, p) => a + p.coins_earned, 0);
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ textAlign: "center", marginBottom: 4 }}><div style={{ fontSize: 18, fontWeight: 500 }}>Practice</div><div style={{ fontSize: 12, color: C.muted }}>Any topic, anytime · coins on first finish</div></div>
+      <div style={{ display: "flex", gap: 10, margin: "14px 0" }}>
+        <Stat label="Coins won" value={totalEarned} tone={C.purpleInk} />
+        <Stat label="Topics done" value={data.progress.filter((p) => p.completed).length} />
+      </div>
+      <div style={{ display: "flex", gap: 6, background: "#EDECE6", padding: 3, borderRadius: 10, marginBottom: 14 }}>
+        {[["grammar", "Grammar"], ["vocab", "Vocabulary"]].map(([k, l]) => (
+          <button key={k} onClick={() => setCat(k)} style={{ flex: 1, border: "none", borderRadius: 8, padding: "8px 0", cursor: "pointer", fontSize: 13, fontWeight: 500, background: cat === k ? C.card : "transparent", color: cat === k ? C.ink : C.ink2 }}>{l}</button>
+        ))}
+      </div>
+      {topics.length === 0 && <Empty msg="No topics here yet." />}
+      {topics.map((t) => {
+        const qCount = data.questions.filter((q) => q.topic_id === t.id).length;
+        const prog = data.progress.find((p) => p.topic_id === t.id);
+        const done = !!prog?.completed;
+        const empty = qCount === 0;
+        return (
+          <div key={t.id} onClick={() => !empty && setTopic(t)} style={{ ...glassCard, padding: "12px 14px", marginBottom: 8, display: "flex", alignItems: "center", gap: 10, cursor: empty ? "default" : "pointer", opacity: empty ? 0.5 : 1, background: done ? C.greenBg : C.glass, border: `0.5px solid ${done ? "#BEE6D6" : C.glassLine}` }}>
+            <div style={{ width: 34, height: 34, borderRadius: 10, background: done ? C.green : C.purpleBg, color: done ? "#fff" : C.purpleInk, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{done ? <Check size={17} /> : <BookOpen size={17} />}</div>
+            <div style={{ flex: 1 }}><div style={{ fontSize: 14 }}>{t.name}</div><div style={{ fontSize: 11, color: C.muted }}>{empty ? "Coming soon" : done ? `Best ${prog.best_score}/${prog.total_q}` : `${qCount} questions`}</div></div>
+            {!empty && <ArrowRight size={18} color={C.muted} />}
+          </div>
+        );
+      })}
     </div>
   );
 }
