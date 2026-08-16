@@ -141,3 +141,99 @@ export async function whoAmI(tgId) {
   if (s) return { role: "student", student: s };
   return { role: "guest" };
 }
+
+// ============================================================
+// EARN COIN — quiz data
+// ============================================================
+
+// Load stages, rooms, questions, and this student's progress in one batch.
+export async function loadQuiz(studentId) {
+  const [stages, rooms, questions, progress] = await Promise.all([
+    supabase.from("mc_quiz_stages").select("*").order("sort_order"),
+    supabase.from("mc_quiz_rooms").select("*").order("sort_order"),
+    supabase.from("mc_questions").select("*").order("sort_order"),
+    studentId
+      ? supabase.from("mc_quiz_progress").select("*").eq("student_id", studentId)
+      : Promise.resolve({ data: [] }),
+  ]);
+  const bad = [stages, rooms, questions, progress].find((r) => r && r.error);
+  if (bad) throw bad.error;
+  return {
+    stages: stages.data || [],
+    rooms: rooms.data || [],
+    questions: questions.data || [],
+    progress: progress.data || [],
+  };
+}
+
+// ---- admin: stages & rooms ----
+export const createStage = (level, title, sortOrder) =>
+  supabase.from("mc_quiz_stages").insert({ level, title, sort_order: sortOrder ?? 0 }).select().single();
+export const updateStage = (id, patch) =>
+  supabase.from("mc_quiz_stages").update(patch).eq("id", id);
+export const deleteStage = (id) =>
+  supabase.from("mc_quiz_stages").delete().eq("id", id);
+
+export const createRoom = (stageId, number, title, sortOrder) =>
+  supabase.from("mc_quiz_rooms").insert({ stage_id: stageId, number, title: title || null, sort_order: sortOrder ?? number }).select().single();
+export const updateRoom = (id, patch) =>
+  supabase.from("mc_quiz_rooms").update(patch).eq("id", id);
+export const deleteRoom = (id) =>
+  supabase.from("mc_quiz_rooms").delete().eq("id", id);
+
+// ---- admin: questions ----
+export const createQuestion = (q) =>
+  supabase.from("mc_questions").insert({
+    room_id: q.roomId, question: q.question,
+    option_a: q.a, option_b: q.b, option_c: q.c, option_d: q.d,
+    correct: q.correct, sort_order: q.sortOrder ?? 0,
+  }).select().single();
+
+export const updateQuestion = (id, patch) =>
+  supabase.from("mc_questions").update(patch).eq("id", id);
+export const deleteQuestion = (id) =>
+  supabase.from("mc_questions").delete().eq("id", id);
+
+// Bulk insert questions (from CSV/paste or AI-gen). rows already shaped for the table.
+export async function bulkAddQuestions(roomId, rows) {
+  const payload = rows.map((r, i) => ({
+    room_id: roomId, question: r.question,
+    option_a: r.a, option_b: r.b, option_c: r.c, option_d: r.d,
+    correct: r.correct, sort_order: i,
+  }));
+  const { error } = await supabase.from("mc_questions").insert(payload);
+  if (error) throw error;
+}
+
+// ---- student: finishing a room (PHASE A — coins mocked client-side) ----
+// Records progress and, on FIRST completion, grants 1 coin per correct answer.
+// NOTE: this is the temporary client-side version. Phase B moves the coin
+// grant into a Netlify function so it can't be cheated.
+export async function finishRoom(studentId, roomId, correctCount, totalQ) {
+  const { data: existing } = await supabase
+    .from("mc_quiz_progress").select("*")
+    .eq("student_id", studentId).eq("room_id", roomId).maybeSingle();
+
+  const firstTime = !existing || !existing.completed;
+  const coinsToPay = firstTime ? correctCount : 0; // no coins on redo
+
+  if (existing) {
+    await supabase.from("mc_quiz_progress").update({
+      completed: true,
+      coins_earned: existing.coins_earned + coinsToPay,
+      best_score: Math.max(existing.best_score, correctCount),
+      total_q: totalQ,
+      updated_at: new Date().toISOString(),
+    }).eq("id", existing.id);
+  } else {
+    await supabase.from("mc_quiz_progress").insert({
+      student_id: studentId, room_id: roomId, completed: true,
+      coins_earned: coinsToPay, best_score: correctCount, total_q: totalQ,
+    });
+  }
+
+  if (coinsToPay > 0) {
+    await awardCoins([studentId], coinsToPay, "Quiz reward", `Room quiz · ${correctCount}/${totalQ}`, null);
+  }
+  return { paid: coinsToPay, firstTime };
+}
