@@ -157,7 +157,7 @@ function StudentApp({ db, identity, refresh }) {
       <div style={{ minHeight: 480 }}>
         {tab === "home" && <StudentHome student={student} group={group} ledger={ledger} db={db} go={setTab} />}
         {tab === "board" && <Leaderboard db={db} student={student} />}
-        {tab === "earn" && <EarnComingSoon />}
+        {tab === "earn" && <EarnCoin student={student} db={db} refresh={refresh} />}
         {tab === "auction" && <Auction />}
         {tab === "history" && <CoinHistory student={student} ledger={ledger} back={() => setTab("home")} />}
         {tab === "attend" && <StudentAttendance student={student} db={db} back={() => setTab("home")} />}
@@ -195,9 +195,9 @@ function StudentHome({ student, group, ledger, db, go }) {
           <div style={{ flex: 1 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span style={{ fontSize: 16, fontWeight: 500, color: C.amberInk2 }}>Earn coin</span>
-              <span style={{ background: C.amber, color: C.amberInk2, fontSize: 11, fontWeight: 500, padding: "2px 8px", borderRadius: 20 }}>soon</span>
+              <span style={{ background: C.amber, color: C.amberInk2, fontSize: 11, fontWeight: 500, padding: "2px 8px", borderRadius: 20 }}>play</span>
             </div>
-            <div style={{ marginTop: 3, fontSize: 12, color: C.amberInk }}>A quiz game to win coins — arriving soon</div>
+            <div style={{ marginTop: 3, fontSize: 12, color: C.amberInk }}>Answer questions, climb stages, win coins</div>
           </div>
           <ArrowRight size={20} color={C.amberInk} />
         </div>
@@ -271,6 +271,172 @@ function Leaderboard({ db, student }) {
         })}
         {mates.length === 0 && <Empty msg="No students in this group yet." />}
       </div>
+    </div>
+  );
+}
+
+// ---------------- EARN COIN (student play) ----------------
+function EarnCoin({ student, db, refresh }) {
+  const [quiz, setQuiz] = useState(null);
+  const [stageId, setStageId] = useState(null);
+  const [room, setRoom] = useState(null);
+
+  const load = async () => { const q = await api.loadQuiz(student.id); setQuiz(q); return q; };
+  useEffect(() => { load(); }, [student.id]);
+
+  if (!quiz) return <div style={{ padding: 20 }}><Empty msg="Loading…" /></div>;
+
+  if (room) {
+    const qs = quiz.questions.filter((q) => q.room_id === room.id).sort((a, b) => a.sort_order - b.sort_order);
+    const prog = quiz.progress.find((p) => p.room_id === room.id);
+    return <RoomPlay student={student} room={room} questions={qs} alreadyDone={!!prog?.completed}
+      back={async () => { setRoom(null); await load(); await refresh(); }} />;
+  }
+  if (stageId) {
+    const stage = quiz.stages.find((s) => s.id === stageId);
+    const rooms = quiz.rooms.filter((r) => r.stage_id === stageId).sort((a, b) => a.number - b.number);
+    return <StageRooms stage={stage} rooms={rooms} progress={quiz.progress} questions={quiz.questions}
+      openRoom={setRoom} back={() => setStageId(null)} />;
+  }
+  return <StageMap quiz={quiz} student={student} openStage={setStageId} />;
+}
+
+function StageMap({ quiz, student, openStage }) {
+  const stages = quiz.stages.sort((a, b) => a.sort_order - b.sort_order);
+  const totalEarned = quiz.progress.reduce((a, p) => a + p.coins_earned, 0);
+  const roomsDone = quiz.progress.filter((p) => p.completed).length;
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ textAlign: "center", marginBottom: 4 }}><div style={{ fontSize: 18, fontWeight: 500 }}>Earn coin</div><div style={{ fontSize: 12, color: C.muted }}>Climb the stages · win coins</div></div>
+      <div style={{ display: "flex", gap: 10, margin: "14px 0" }}>
+        <Stat label="Coins won" value={totalEarned} tone={C.amberInk} />
+        <Stat label="Rooms done" value={roomsDone} />
+      </div>
+      {stages.length === 0 && <Empty msg="No stages yet — check back soon!" />}
+      {stages.map((s, i) => {
+        const rooms = quiz.rooms.filter((r) => r.stage_id === s.id);
+        const done = rooms.filter((r) => quiz.progress.find((p) => p.room_id === r.id && p.completed)).length;
+        const prevStage = i > 0 ? stages[i - 1] : null;
+        const prevRooms = prevStage ? quiz.rooms.filter((r) => r.stage_id === prevStage.id) : [];
+        const prevDone = prevRooms.length > 0 && prevRooms.every((r) => quiz.progress.find((p) => p.room_id === r.id && p.completed));
+        const locked = i > 0 && prevRooms.length > 0 && !prevDone;
+        const pct = rooms.length ? Math.round((done / rooms.length) * 100) : 0;
+        return (
+          <div key={s.id} onClick={() => !locked && rooms.length && openStage(s.id)} style={{ ...glassCard, padding: "14px 16px", marginBottom: 10, cursor: locked || !rooms.length ? "default" : "pointer", opacity: locked ? 0.55 : 1, background: C.amberBg, border: `1px solid ${C.amber}` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{ width: 42, height: 42, borderRadius: 12, background: C.amber, color: C.amberInk2, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17, fontWeight: 600, flexShrink: 0 }}>{i + 1}</div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 15, fontWeight: 500, color: C.amberInk2 }}>{s.title}</div>
+                <div style={{ fontSize: 12, color: C.amberInk }}>{s.level} · {done}/{rooms.length} rooms</div>
+              </div>
+              {locked ? <span style={{ fontSize: 11, color: C.amberInk }}>Locked</span> : <ArrowRight size={20} color={C.amberInk} />}
+            </div>
+            {rooms.length > 0 && !locked && <div style={{ height: 6, background: "rgba(255,255,255,0.6)", borderRadius: 6, marginTop: 10, overflow: "hidden" }}><div style={{ width: `${pct}%`, height: "100%", background: C.amber }} /></div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function StageRooms({ stage, rooms, progress, questions, openRoom, back }) {
+  return (
+    <div style={{ padding: 20 }}>
+      <button onClick={back} style={{ ...linkBtn, marginBottom: 14 }}><ChevronLeft size={16} /> Stages</button>
+      <div style={{ fontSize: 16, fontWeight: 500 }}>{stage?.title}</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>{stage?.level} · tap a room to play</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        {rooms.map((r, i) => {
+          const prog = progress.find((p) => p.room_id === r.id);
+          const done = !!prog?.completed;
+          const qCount = questions.filter((q) => q.room_id === r.id).length;
+          const prev = i > 0 ? rooms[i - 1] : null;
+          const prevDone = !prev || progress.find((p) => p.room_id === prev.id && p.completed);
+          const locked = !prevDone;
+          const empty = qCount === 0;
+          return (
+            <div key={r.id} onClick={() => !locked && !empty && openRoom(r)} style={{ ...glassCard, padding: 14, textAlign: "center", cursor: locked || empty ? "default" : "pointer", opacity: locked || empty ? 0.5 : 1, background: done ? C.greenBg : C.glass, border: `1px solid ${done ? "#BEE6D6" : C.glassLine}` }}>
+              <div style={{ width: 38, height: 38, borderRadius: "50%", background: done ? C.green : C.amber, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 6px", fontSize: 15, fontWeight: 600 }}>{done ? <Check size={18} /> : r.number}</div>
+              <div style={{ fontSize: 13, fontWeight: 500 }}>{r.title || `Room ${r.number}`}</div>
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{locked ? "Locked" : empty ? "No questions" : done ? `Best ${prog.best_score}/${prog.total_q}` : `${qCount} questions`}</div>
+            </div>
+          );
+        })}
+        {rooms.length === 0 && <Empty msg="No rooms in this stage yet." />}
+      </div>
+    </div>
+  );
+}
+
+function RoomPlay({ student, room, questions, alreadyDone, back }) {
+  const [idx, setIdx] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [picked, setPicked] = useState(null);
+  const [finished, setFinished] = useState(false);
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  if (questions.length === 0) return <div style={{ padding: 20 }}><button onClick={back} style={linkBtn}><ChevronLeft size={16} /> Back</button><Empty msg="No questions here yet." /></div>;
+
+  const q = questions[idx];
+  const isLast = idx === questions.length - 1;
+
+  const choose = (k) => { if (picked) return; setPicked(k); setAnswers((a) => ({ ...a, [q.id]: k })); };
+  const next = async () => {
+    if (isLast) {
+      const correct = questions.filter((qq) => answers[qq.id] === qq.correct).length;
+      setBusy(true);
+      const res = await api.finishRoom(student.id, room.id, correct, questions.length);
+      setResult({ correct, total: questions.length, paid: res.paid });
+      setBusy(false); setFinished(true);
+    } else { setIdx(idx + 1); setPicked(null); }
+  };
+
+  if (finished && result) {
+    return (
+      <div style={{ padding: 20, textAlign: "center" }}>
+        <div style={{ width: 72, height: 72, borderRadius: "50%", background: C.amberBg, border: `2px solid ${C.amber}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "10px auto 14px" }}><Trophy size={34} color={C.amberInk2} /></div>
+        <div style={{ fontSize: 20, fontWeight: 500 }}>{result.correct}/{result.total} correct</div>
+        <div style={{ fontSize: 14, color: C.muted, marginTop: 4 }}>
+          {result.paid > 0 ? `You earned ${result.paid} coin${result.paid > 1 ? "s" : ""}!` : alreadyDone ? "Practice run — no coins on redo" : "No coins this time"}
+        </div>
+        <div style={{ ...glassCard, overflow: "hidden", marginTop: 16, textAlign: "left" }}>
+          {questions.map((qq, i) => { const ok = answers[qq.id] === qq.correct;
+            return <div key={qq.id} style={{ padding: "11px 14px", borderBottom: i < questions.length - 1 ? `0.5px solid ${C.line}` : "none" }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>{ok ? <CircleCheck size={18} color={C.green} style={{ flexShrink: 0, marginTop: 1 }} /> : <CircleAlert size={18} color={C.red} style={{ flexShrink: 0, marginTop: 1 }} />}<div style={{ flex: 1 }}><div style={{ fontSize: 13 }}>{qq.question}</div>{!ok && <div style={{ fontSize: 12, color: C.green, marginTop: 2 }}>Correct: {qq["option_" + qq.correct]}</div>}</div></div>
+            </div>;
+          })}
+        </div>
+        <button onClick={back} style={{ ...solidBtn, marginTop: 16 }}>Done</button>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
+        <button onClick={back} style={linkBtn}><X size={18} /></button>
+        <div style={{ flex: 1, height: 6, background: C.line, borderRadius: 6, overflow: "hidden" }}><div style={{ width: `${((idx + 1) / questions.length) * 100}%`, height: "100%", background: C.amber }} /></div>
+        <span style={{ fontSize: 12, color: C.muted }}>{idx + 1}/{questions.length}</span>
+      </div>
+      {alreadyDone && <div style={{ fontSize: 11, color: C.amberInk, background: C.amberBg, padding: "6px 10px", borderRadius: 8, marginBottom: 12, textAlign: "center" }}>Practice run — you already earned coins here</div>}
+      <div style={{ fontSize: 17, fontWeight: 500, marginBottom: 16, minHeight: 50 }}>{q.question}</div>
+      {["a", "b", "c", "d"].map((k) => {
+        const isPicked = picked === k;
+        const isCorrect = q.correct === k;
+        let bg = C.card, border = C.lineStrong, color = C.ink;
+        if (picked) {
+          if (isCorrect) { bg = C.greenBg; border = C.green; color = C.greenInk; }
+          else if (isPicked) { bg = C.redBg; border = C.red; color = C.redInk; }
+        }
+        return (
+          <div key={k} onClick={() => choose(k)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "13px 14px", borderRadius: 12, border: `1.5px solid ${border}`, background: bg, marginBottom: 10, cursor: picked ? "default" : "pointer" }}>
+            <div style={{ width: 28, height: 28, borderRadius: "50%", background: picked && (isCorrect || isPicked) ? color : "#E4E6E9", color: picked && (isCorrect || isPicked) ? "#fff" : C.ink2, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 600, flexShrink: 0 }}>{k.toUpperCase()}</div>
+            <span style={{ fontSize: 15, color }}>{q["option_" + k]}</span>
+          </div>
+        );
+      })}
+      {picked && <button disabled={busy} onClick={next} style={{ ...solidBtn, background: C.amber, color: C.amberInk2, marginTop: 6 }}>{busy ? "Saving…" : isLast ? "Finish" : "Next"} <ArrowRight size={16} /></button>}
     </div>
   );
 }
