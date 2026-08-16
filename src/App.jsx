@@ -49,6 +49,8 @@ export default function App() {
       try { setIdentity(await api.whoAmI(tgUser?.id)); }
       catch { setIdentity({ role: "guest" }); }
     })();
+    const unsub = api.subscribeToChanges(refresh); // live auto-refresh
+    return unsub;
   }, [refresh]);
 
   if (err) return <Center><div style={{ color: C.redInk, textAlign: "center", padding: 24 }}>
