@@ -48,47 +48,41 @@ export async function loadEverything() {
   };
 }
 
+// Live auto-refresh. Calls onChange() whenever coins, students, payments,
+// attendance, or join requests change on the server. Returns an unsubscribe fn.
+export function subscribeToChanges(onChange) {
+  let timer = null;
+  const ping = () => { clearTimeout(timer); timer = setTimeout(onChange, 400); }; // debounce bursts
+  const channel = supabase
+    .channel("mc_live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "mc_ledger" }, ping)
+    .on("postgres_changes", { event: "*", schema: "public", table: "mc_students" }, ping)
+    .on("postgres_changes", { event: "*", schema: "public", table: "mc_payments" }, ping)
+    .on("postgres_changes", { event: "*", schema: "public", table: "mc_attendance" }, ping)
+    .on("postgres_changes", { event: "*", schema: "public", table: "mc_applications" }, ping)
+    .subscribe();
+  return () => { clearTimeout(timer); supabase.removeChannel(channel); };
+}
+
 export const createGroup = (g) =>
   supabase.from("mc_groups").insert({ name: g.name, branch: g.branch, fee: g.fee ?? 0, due_day: g.dueDay ?? 5, payment_coin: g.paymentCoin ?? 5 }).select().single();
 
 export const updateGroupFee = (id, fee, due_day) =>
   supabase.from("mc_groups").update({ fee, due_day }).eq("id", id);
 
-export const renameGroup = (id, name, branch) =>
-  supabase.from("mc_groups").update({ name, branch }).eq("id", id);
-
-export const deleteGroup = (id) => supabase.from("mc_groups").delete().eq("id", id);
-
 export const removeStudent = (id) => supabase.from("mc_students").delete().eq("id", id);
-
-// send a Telegram push via the Netlify function (bot token stays server-side)
-export async function notifyStudent(tgId, text) {
-  if (!tgId) return;
-  try {
-    await fetch("/.netlify/functions/notify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tg_id: tgId, text }),
-    });
-  } catch (e) { /* notification failure never blocks the award */ }
-}
 
 export async function awardCoins(studentIds, amount, reason, note, awardedBy) {
   const rows = studentIds.map((sid) => ({ student_id: sid, amount, reason, note: note || null, awarded_by: awardedBy || null }));
   const { error } = await supabase.from("mc_ledger").insert(rows);
   if (error) throw error;
   for (const sid of studentIds) {
-    const { data: s } = await supabase.from("mc_students").select("balance,month_coins,tg_id,name").eq("id", sid).single();
+    const { data: s } = await supabase.from("mc_students").select("balance,month_coins").eq("id", sid).single();
     if (!s) continue;
-    const newBalance = s.balance + amount;
     await supabase.from("mc_students").update({
-      balance: newBalance,
+      balance: s.balance + amount,
       month_coins: Math.max(0, s.month_coins + (amount > 0 ? amount : 0)),
     }).eq("id", sid);
-    // ping the student in Telegram
-    const emoji = amount >= 0 ? "🎉" : "⚠️";
-    const verb = amount >= 0 ? `+${amount}` : `${amount}`;
-    await notifyStudent(s.tg_id, `${emoji} <b>${verb} coins</b> — ${reason}\nYour balance: <b>${newBalance}</b>`);
   }
 }
 
@@ -99,8 +93,21 @@ export async function registerPayment(student, group, cycle, by) {
   if (error) throw error;
   await awardCoins([student.id], group.payment_coin, "Payment on time", cycle, by);
 }
-export const undoPayment = (studentId, cycle) =>
-  supabase.from("mc_payments").delete().eq("student_id", studentId).eq("cycle", cycle);
+
+export async function undoPayment(studentId, cycle) {
+  // find the group to know how many coins the payment gave
+  const { data: s } = await supabase.from("mc_students").select("group_id").eq("id", studentId).single();
+  let coin = 0;
+  if (s) {
+    const { data: g } = await supabase.from("mc_groups").select("payment_coin").eq("id", s.group_id).single();
+    coin = g?.payment_coin || 0;
+  }
+  // delete the payment
+  const { error } = await supabase.from("mc_payments").delete().eq("student_id", studentId).eq("cycle", cycle);
+  if (error) throw error;
+  // reverse the coins it granted
+  if (coin > 0) await awardCoins([studentId], -coin, "Payment undone", cycle, null);
+}
 
 export async function saveAttendance(groupId, date, absentIds, by) {
   const { data: ex } = await supabase.from("mc_attendance").select("id").eq("group_id", groupId).eq("date", date).maybeSingle();
