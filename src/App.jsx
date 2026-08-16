@@ -4,6 +4,7 @@ import {
   ChevronLeft, ChevronDown, Plus, Users, Square, SquareCheck, Minus, ArrowRight,
   Clock, ShieldCheck, Wallet, CircleCheck, CircleAlert, Send, Calendar, Pencil,
   BarChart3, TrendingUp, Building, ClipboardCheck, CalendarCheck, Loader, Map as MapIcon,
+  Trash2, Upload, BookOpen,
 } from "lucide-react";
 import * as api from "./data.js";
 
@@ -376,6 +377,7 @@ function AdminApp({ db, identity, refresh }) {
         <div style={{ fontWeight: 500, fontSize: 15 }}>Premier · {roleLabel(identity.role)}</div>
         <div style={{ display: "flex", gap: 14 }}>
           <button onClick={() => setTab("aAttend")} style={{ ...linkBtn, fontSize: 13, color: tab === "aAttend" ? C.ink : C.accentInk }}><ClipboardCheck size={16} /> Attendance</button>
+          <button onClick={() => setTab("aQuiz")} style={{ ...linkBtn, fontSize: 13, color: tab === "aQuiz" ? C.ink : C.accentInk }}><BookOpen size={16} /> Quiz</button>
           {identity.role !== "teacher" && <button onClick={() => setTab("aPeople")} style={{ ...linkBtn, fontSize: 13, color: tab === "aPeople" ? C.ink : C.accentInk }}><UserPlus size={16} /> People</button>}
         </div>
       </div>
@@ -387,8 +389,9 @@ function AdminApp({ db, identity, refresh }) {
         {tab === "aRequests" && <AdminRequests db={db} refresh={refresh} />}
         {tab === "aPeople" && <AdminPeople db={db} refresh={refresh} />}
         {tab === "aAttend" && <AdminAttendance db={db} me={me} refresh={refresh} />}
+        {tab === "aQuiz" && <AdminQuiz />}
       </div>
-      <BottomNav tab={["aPeople", "aAttend"].includes(tab) ? "" : tab} setTab={setTab} items={[
+      <BottomNav tab={["aPeople", "aAttend", "aQuiz"].includes(tab) ? "" : tab} setTab={setTab} items={[
         ["aAward", "Award", Coins], ["aPay", "Pay", Wallet], ["aIncome", "Income", BarChart3], ["aGroups", "Groups", Users], ["aRequests", pending ? `Joins (${pending})` : "Joins", Bell],
       ]} />
     </>
@@ -645,6 +648,183 @@ function AdminPeople({ db, refresh }) {
       })}
     </div>
   );
+}
+
+// ---------------- ADMIN: QUIZ MANAGER ----------------
+function AdminQuiz() {
+  const [quiz, setQuiz] = useState(null);
+  const [stageId, setStageId] = useState("");
+  const [roomId, setRoomId] = useState("");
+  const [toast, setToast] = useState("");
+
+  const load = async () => { const q = await api.loadQuiz(null); setQuiz(q); return q; };
+  useEffect(() => { load(); }, []);
+
+  if (!quiz) return <div style={{ padding: 20 }}><Empty msg="Loading quiz…" /></div>;
+
+  const stages = quiz.stages;
+  const rooms = quiz.rooms.filter((r) => r.stage_id === stageId).sort((a, b) => a.number - b.number);
+  const questions = quiz.questions.filter((q) => q.room_id === roomId).sort((a, b) => a.sort_order - b.sort_order);
+  const flash = (m) => { setToast(m); setTimeout(() => setToast(""), 2200); };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 2 }}>Earn coin — quiz builder</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Stages → rooms → questions. Students earn 1 coin per correct answer.</div>
+
+      <QuizStages quiz={quiz} stageId={stageId} setStageId={(id) => { setStageId(id); setRoomId(""); }} reload={load} flash={flash} />
+
+      {stageId && <QuizRooms stageId={stageId} rooms={rooms} roomId={roomId} setRoomId={setRoomId} reload={load} flash={flash} />}
+
+      {roomId && <QuizQuestions roomId={roomId} questions={questions} reload={load} flash={flash} />}
+
+      {toast && <Toast>{toast}</Toast>}
+    </div>
+  );
+}
+
+function QuizStages({ quiz, stageId, setStageId, reload, flash }) {
+  const [adding, setAdding] = useState(false);
+  const [level, setLevel] = useState("Beginner");
+  const [title, setTitle] = useState("");
+  const levels = ["Beginner", "Elementary", "Pre-Intermediate", "Intermediate", "Upper-Intermediate", "Advanced"];
+  const add = async () => {
+    if (!title.trim()) return;
+    await api.createStage(level, title.trim(), quiz.stages.length);
+    setTitle(""); setAdding(false); await reload(); flash("Stage added");
+  };
+  const del = async (id) => { await api.deleteStage(id); if (stageId === id) setStageId(""); await reload(); flash("Stage deleted"); };
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <span style={{ fontSize: 13, fontWeight: 500 }}>Stages</span>
+        <button onClick={() => setAdding((a) => !a)} style={solidBtnSm}><Plus size={14} /> Stage</button>
+      </div>
+      {adding && <div style={{ ...glassCard, padding: 12, marginBottom: 10 }}>
+        <Label>Level</Label>
+        <Select value={level} onChange={setLevel} opts={levels.map((l) => [l, l])} />
+        <div style={{ marginTop: 8 }}><Label>Title</Label><input placeholder="e.g. Beginner — Basics" value={title} onChange={(e) => setTitle(e.target.value)} style={inputStyle} /></div>
+        <button onClick={add} style={{ ...solidBtn, marginTop: 10 }}>Create stage</button>
+      </div>}
+      <div style={{ ...glassCard, overflow: "hidden" }}>
+        {quiz.stages.length === 0 && <Empty msg="No stages yet. Add your first." />}
+        {quiz.stages.sort((a, b) => a.sort_order - b.sort_order).map((s, i, arr) => (
+          <div key={s.id} onClick={() => setStageId(s.id)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderBottom: i < arr.length - 1 ? `0.5px solid ${C.line}` : "none", cursor: "pointer", background: stageId === s.id ? C.purpleBg : "transparent" }}>
+            <div style={{ flex: 1 }}><div style={{ fontSize: 14, color: stageId === s.id ? C.purpleInk : C.ink }}>{s.title}</div><div style={{ fontSize: 11, color: C.muted }}>{s.level} · {quiz.rooms.filter((r) => r.stage_id === s.id).length} rooms</div></div>
+            <button onClick={(e) => { e.stopPropagation(); del(s.id); }} style={ghostBtnSm}><Trash2 size={14} color={C.red} /></button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function QuizRooms({ stageId, rooms, roomId, setRoomId, reload, flash }) {
+  const add = async () => {
+    const n = rooms.length + 1;
+    await api.createRoom(stageId, n, `Room ${n}`, n);
+    await reload(); flash("Room added");
+  };
+  const del = async (id) => { await api.deleteRoom(id); if (roomId === id) setRoomId(""); await reload(); flash("Room deleted"); };
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <span style={{ fontSize: 13, fontWeight: 500 }}>Rooms</span>
+        <button onClick={add} style={solidBtnSm}><Plus size={14} /> Room</button>
+      </div>
+      <div style={{ ...glassCard, overflow: "hidden" }}>
+        {rooms.length === 0 && <Empty msg="No rooms yet. Add up to 10." />}
+        {rooms.map((r, i) => (
+          <div key={r.id} onClick={() => setRoomId(r.id)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderBottom: i < rooms.length - 1 ? `0.5px solid ${C.line}` : "none", cursor: "pointer", background: roomId === r.id ? C.accentBg : "transparent" }}>
+            <div style={{ width: 26, height: 26, borderRadius: 8, background: roomId === r.id ? C.accent : "#E4E6E9", color: roomId === r.id ? "#fff" : C.ink2, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 500 }}>{r.number}</div>
+            <span style={{ flex: 1, fontSize: 14 }}>{r.title || `Room ${r.number}`}</span>
+            <button onClick={(e) => { e.stopPropagation(); del(r.id); }} style={ghostBtnSm}><Trash2 size={14} color={C.red} /></button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function QuizQuestions({ roomId, questions, reload, flash }) {
+  const [mode, setMode] = useState("list");
+  const [q, setQ] = useState({ question: "", a: "", b: "", c: "", d: "", correct: "a" });
+  const [csv, setCsv] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const addOne = async () => {
+    if (!q.question.trim() || !q.a || !q.b || !q.c || !q.d) return;
+    setBusy(true);
+    await api.createQuestion({ roomId, ...q, sortOrder: questions.length });
+    setQ({ question: "", a: "", b: "", c: "", d: "", correct: "a" });
+    setBusy(false); await reload(); flash("Question added");
+  };
+  const del = async (id) => { await api.deleteQuestion(id); await reload(); flash("Deleted"); };
+
+  const importCsv = async () => {
+    const rows = parseCsv(csv);
+    if (!rows.length) { flash("No valid rows found"); return; }
+    setBusy(true);
+    try { await api.bulkAddQuestions(roomId, rows); setCsv(""); setMode("list"); await reload(); flash(`Added ${rows.length} questions`); }
+    catch (e) { flash("Import failed"); }
+    setBusy(false);
+  };
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 6, background: "#EDECE6", padding: 3, borderRadius: 10, marginBottom: 12 }}>
+        {[["list", `Questions (${questions.length})`], ["add", "Add one"], ["csv", "Bulk paste"]].map(([k, l]) => (
+          <button key={k} onClick={() => setMode(k)} style={{ flex: 1, border: "none", borderRadius: 8, padding: "8px 0", cursor: "pointer", fontSize: 12, fontWeight: 500, background: mode === k ? C.card : "transparent", color: mode === k ? C.ink : C.ink2 }}>{l}</button>
+        ))}
+      </div>
+
+      {mode === "list" && <div style={{ ...glassCard, overflow: "hidden" }}>
+        {questions.length === 0 && <Empty msg="No questions yet. Add one or bulk paste." />}
+        {questions.map((qq, i) => (
+          <div key={qq.id} style={{ padding: "11px 14px", borderBottom: i < questions.length - 1 ? `0.5px solid ${C.line}` : "none" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <div style={{ fontSize: 14, flex: 1 }}>{i + 1}. {qq.question}</div>
+              <button onClick={() => del(qq.id)} style={ghostBtnSm}><Trash2 size={13} color={C.red} /></button>
+            </div>
+            <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>
+              {["a", "b", "c", "d"].map((k) => <span key={k} style={{ marginRight: 10, color: qq.correct === k ? C.green : C.muted, fontWeight: qq.correct === k ? 600 : 400 }}>{k.toUpperCase()}: {qq["option_" + k]}</span>)}
+            </div>
+          </div>
+        ))}
+      </div>}
+
+      {mode === "add" && <div style={{ ...glassCard, padding: 14 }}>
+        <Label>Question</Label>
+        <input placeholder="e.g. She ___ to school every day." value={q.question} onChange={(e) => setQ({ ...q, question: e.target.value })} style={inputStyle} />
+        {["a", "b", "c", "d"].map((k) => (
+          <div key={k} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+            <button onClick={() => setQ({ ...q, correct: k })} style={{ width: 30, height: 30, borderRadius: 8, border: "none", cursor: "pointer", background: q.correct === k ? C.green : "#E4E6E9", color: q.correct === k ? "#fff" : C.ink2, fontSize: 13, fontWeight: 600 }}>{k.toUpperCase()}</button>
+            <input placeholder={`Option ${k.toUpperCase()}`} value={q[k]} onChange={(e) => setQ({ ...q, [k]: e.target.value })} style={{ ...inputStyle, flex: 1 }} />
+          </div>
+        ))}
+        <div style={{ fontSize: 11, color: C.muted, margin: "8px 0" }}>Tap a letter to mark the correct answer (green = correct).</div>
+        <button disabled={busy} onClick={addOne} style={solidBtn}>{busy ? "Saving…" : "Add question"}</button>
+      </div>}
+
+      {mode === "csv" && <div style={{ ...glassCard, padding: 14 }}>
+        <div style={{ fontSize: 12, color: C.ink2, marginBottom: 8, lineHeight: 1.6 }}>Paste one question per line, columns separated by <b>|</b> (pipe):<br /><span style={{ fontFamily: "monospace", fontSize: 11, color: C.muted }}>question | A | B | C | D | correct(a/b/c/d)</span></div>
+        <textarea value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={"She ___ to school. | go | goes | going | gone | b\nThey ___ football. | plays | play | played | playing | b"} style={{ ...inputStyle, minHeight: 120, fontFamily: "monospace", fontSize: 12, resize: "vertical" }} />
+        <button disabled={busy} onClick={importCsv} style={{ ...solidBtn, marginTop: 10 }}><Upload size={15} /> {busy ? "Importing…" : "Import questions"}</button>
+      </div>}
+    </div>
+  );
+}
+
+// Parse "question | a | b | c | d | correct" lines into question rows.
+function parseCsv(text) {
+  return text.split("\n").map((line) => {
+    const p = line.split("|").map((x) => x.trim());
+    if (p.length < 6) return null;
+    const correct = p[5].toLowerCase();
+    if (!["a", "b", "c", "d"].includes(correct)) return null;
+    if (!p[0] || !p[1] || !p[2] || !p[3] || !p[4]) return null;
+    return { question: p[0], a: p[1], b: p[2], c: p[3], d: p[4], correct };
+  }).filter(Boolean);
 }
 
 // ---------------- shared UI ----------------
