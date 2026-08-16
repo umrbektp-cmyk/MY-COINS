@@ -237,3 +237,50 @@ export async function finishRoom(studentId, roomId, correctCount, totalQ) {
   }
   return { paid: coinsToPay, firstTime };
 }
+
+// ============================================================
+// FREESTYLE PRACTICE
+// ============================================================
+export async function loadPractice(studentId) {
+  const [topics, questions, progress] = await Promise.all([
+    supabase.from("mc_practice_topics").select("*").order("sort_order"),
+    supabase.from("mc_practice_questions").select("*").order("sort_order"),
+    studentId
+      ? supabase.from("mc_practice_progress").select("*").eq("student_id", studentId)
+      : Promise.resolve({ data: [] }),
+  ]);
+  const bad = [topics, questions, progress].find((r) => r && r.error);
+  if (bad) throw bad.error;
+  return {
+    topics: topics.data || [],
+    questions: questions.data || [],
+    progress: progress.data || [],
+  };
+}
+
+// finishing a practice topic — coins first time only, no coins on redo
+export async function finishPractice(studentId, topicId, correctCount, totalQ) {
+  const { data: existing } = await supabase
+    .from("mc_practice_progress").select("*")
+    .eq("student_id", studentId).eq("topic_id", topicId).maybeSingle();
+  const firstTime = !existing || !existing.completed;
+  const coinsToPay = firstTime ? correctCount : 0;
+  if (existing) {
+    await supabase.from("mc_practice_progress").update({
+      completed: true,
+      coins_earned: existing.coins_earned + coinsToPay,
+      best_score: Math.max(existing.best_score, correctCount),
+      total_q: totalQ,
+      updated_at: new Date().toISOString(),
+    }).eq("id", existing.id);
+  } else {
+    await supabase.from("mc_practice_progress").insert({
+      student_id: studentId, topic_id: topicId, completed: true,
+      coins_earned: coinsToPay, best_score: correctCount, total_q: totalQ,
+    });
+  }
+  if (coinsToPay > 0) {
+    await awardCoins([studentId], coinsToPay, "Practice reward", `Practice · ${correctCount}/${totalQ}`, null);
+  }
+  return { paid: coinsToPay, firstTime };
+}
