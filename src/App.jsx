@@ -292,6 +292,7 @@ function EarnCoin({ student, db, refresh }) {
     const prog = quiz.progress.find((p) => p.room_id === room.id);
     return <RoomPlay student={student} room={room} questions={qs} alreadyDone={!!prog?.completed}
       onFinish={(correct, total) => api.finishRoom(student.id, room.id, correct, total)}
+      onAbandon={(total) => api.abandonRoom(student.id, room.id, total)}
       back={async () => { setRoom(null); await load(); await refresh(); }} />;
   }
   if (stageId) {
@@ -370,18 +371,40 @@ function StageRooms({ stage, rooms, progress, questions, openRoom, back }) {
   );
 }
 
-function RoomPlay({ student, room, questions, alreadyDone, back, onFinish }) {
+function RoomPlay({ student, room, questions, alreadyDone, back, onFinish, onAbandon }) {
+  const [stage, setStage] = useState(alreadyDone ? "quiz" : "intro"); // intro | quiz | done
   const [idx, setIdx] = useState(0);
   const [answers, setAnswers] = useState({});
   const [picked, setPicked] = useState(null);
-  const [finished, setFinished] = useState(false);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
 
   if (questions.length === 0) return <div style={{ padding: 20 }}><button onClick={back} style={linkBtn}><ChevronLeft size={16} /> Back</button><Empty msg="No questions here yet." /></div>;
 
   const q = questions[idx];
   const isLast = idx === questions.length - 1;
+
+  // Intro warning screen (Uzbek) — only for a fresh, coin-earning attempt
+  if (stage === "intro") {
+    return (
+      <div style={{ padding: 20, textAlign: "center" }}>
+        <div style={{ width: 72, height: 72, borderRadius: "50%", background: C.warnBg, border: `2px solid ${C.amber}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "20px auto 16px" }}><CircleAlert size={34} color={C.amberInk2} /></div>
+        <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 8 }}>Diqqat!</div>
+        <div style={{ ...glassCard, padding: 16, textAlign: "left", marginBottom: 16 }}>
+          <div style={{ fontSize: 14, color: C.ink, lineHeight: 1.7 }}>
+            • Bu xonada {questions.length} ta savol bor.<br />
+            • Har bir to‘g‘ri javob uchun <b>1 tanga</b> olasiz.<br />
+            • Tangalar faqat xonani <b>oxirigacha</b> tugatgach beriladi.<br />
+            • Agar tugatmasdan chiqib ketsangiz, bu xona <b>0 tanga</b> bilan yopiladi va qayta urinib bo‘lmaydi.<br />
+            • Javoblar faqat oxirida ko‘rsatiladi.
+          </div>
+        </div>
+        <button onClick={() => setStage("quiz")} style={{ ...solidBtn, background: C.amber, color: C.amberInk2 }}>Boshlash <ArrowRight size={16} /></button>
+        <button onClick={back} style={{ ...ghostBtn, marginTop: 10 }}>Orqaga</button>
+      </div>
+    );
+  }
 
   const choose = (k) => { if (picked) return; setPicked(k); setAnswers((a) => ({ ...a, [q.id]: k })); };
   const next = async () => {
@@ -390,11 +413,23 @@ function RoomPlay({ student, room, questions, alreadyDone, back, onFinish }) {
       setBusy(true);
       const res = await onFinish(correct, questions.length);
       setResult({ correct, total: questions.length, paid: res.paid });
-      setBusy(false); setFinished(true);
+      setBusy(false); setStage("done");
     } else { setIdx(idx + 1); setPicked(null); }
   };
 
-  if (finished && result) {
+  // Leaving mid-quiz — confirm in Uzbek, then lock at 0 coins
+  const tryLeave = () => {
+    if (alreadyDone) { back(); return; } // redo/practice run — safe to leave
+    setConfirmLeave(true);
+  };
+  const doLeave = async () => {
+    setBusy(true);
+    if (onAbandon) await onAbandon(questions.length); // lock at 0 coins
+    setBusy(false);
+    back();
+  };
+
+  if (stage === "done" && result) {
     return (
       <div style={{ padding: 20, textAlign: "center" }}>
         <div style={{ width: 72, height: 72, borderRadius: "50%", background: C.amberBg, border: `2px solid ${C.amber}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "10px auto 14px" }}><Trophy size={34} color={C.amberInk2} /></div>
@@ -405,7 +440,7 @@ function RoomPlay({ student, room, questions, alreadyDone, back, onFinish }) {
         <div style={{ ...glassCard, overflow: "hidden", marginTop: 16, textAlign: "left" }}>
           {questions.map((qq, i) => { const ok = answers[qq.id] === qq.correct;
             return <div key={qq.id} style={{ padding: "11px 14px", borderBottom: i < questions.length - 1 ? `0.5px solid ${C.line}` : "none" }}>
-              <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>{ok ? <CircleCheck size={18} color={C.green} style={{ flexShrink: 0, marginTop: 1 }} /> : <CircleAlert size={18} color={C.red} style={{ flexShrink: 0, marginTop: 1 }} />}<div style={{ flex: 1 }}><div style={{ fontSize: 13 }}>{qq.question}</div>{!ok && <div style={{ fontSize: 12, color: C.green, marginTop: 2 }}>Correct: {qq["option_" + qq.correct]}</div>}</div></div>
+              <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>{ok ? <CircleCheck size={18} color={C.green} style={{ flexShrink: 0, marginTop: 1 }} /> : <CircleAlert size={18} color={C.red} style={{ flexShrink: 0, marginTop: 1 }} />}<div style={{ flex: 1 }}><div style={{ fontSize: 13 }}>{qq.question}</div><div style={{ fontSize: 12, color: ok ? C.green : C.red, marginTop: 2 }}>{ok ? "Correct" : `Your answer: ${qq["option_" + (answers[qq.id] || "a")] || "—"} · Correct: ${qq["option_" + qq.correct]}`}</div></div></div>
             </div>;
           })}
         </div>
@@ -414,26 +449,37 @@ function RoomPlay({ student, room, questions, alreadyDone, back, onFinish }) {
     );
   }
 
+  // Leave-confirmation overlay (Uzbek)
+  if (confirmLeave) {
+    return (
+      <div style={{ padding: 20, textAlign: "center" }}>
+        <div style={{ width: 64, height: 64, borderRadius: "50%", background: C.redBg, display: "flex", alignItems: "center", justifyContent: "center", margin: "24px auto 14px" }}><CircleAlert size={30} color={C.red} /></div>
+        <div style={{ fontSize: 17, fontWeight: 500, marginBottom: 8 }}>Chindan chiqmoqchimisiz?</div>
+        <div style={{ fontSize: 14, color: C.ink2, lineHeight: 1.6, marginBottom: 18, maxWidth: 300, margin: "0 auto 18px" }}>Agar hozir chiqsangiz, bu xona <b>0 tanga</b> bilan yopiladi va qayta ochib bo‘lmaydi.</div>
+        <button disabled={busy} onClick={doLeave} style={{ ...solidBtn, background: C.red }}>{busy ? "…" : "Ha, chiqaman (0 tanga)"}</button>
+        <button onClick={() => setConfirmLeave(false)} style={{ ...ghostBtn, marginTop: 10 }}>Yo‘q, davom etaman</button>
+      </div>
+    );
+  }
+
   return (
     <div style={{ padding: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
-        <button onClick={back} style={linkBtn}><X size={18} /></button>
+        <button onClick={tryLeave} style={linkBtn}><X size={18} /></button>
         <div style={{ flex: 1, height: 6, background: C.line, borderRadius: 6, overflow: "hidden" }}><div style={{ width: `${((idx + 1) / questions.length) * 100}%`, height: "100%", background: C.amber }} /></div>
         <span style={{ fontSize: 12, color: C.muted }}>{idx + 1}/{questions.length}</span>
       </div>
       {alreadyDone && <div style={{ fontSize: 11, color: C.amberInk, background: C.amberBg, padding: "6px 10px", borderRadius: 8, marginBottom: 12, textAlign: "center" }}>Practice run — you already earned coins here</div>}
       <div style={{ fontSize: 17, fontWeight: 500, marginBottom: 16, minHeight: 50 }}>{q.question}</div>
       {["a", "b", "c", "d"].map((k) => {
+        // NO right/wrong reveal during the quiz — only show which one is picked
         const isPicked = picked === k;
-        const isCorrect = q.correct === k;
-        let bg = C.card, border = C.lineStrong, color = C.ink;
-        if (picked) {
-          if (isCorrect) { bg = C.greenBg; border = C.green; color = C.greenInk; }
-          else if (isPicked) { bg = C.redBg; border = C.red; color = C.redInk; }
-        }
+        const bg = isPicked ? C.accentBg : C.card;
+        const border = isPicked ? C.accent : C.lineStrong;
+        const color = isPicked ? C.accentInk : C.ink;
         return (
           <div key={k} onClick={() => choose(k)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "13px 14px", borderRadius: 12, border: `1.5px solid ${border}`, background: bg, marginBottom: 10, cursor: picked ? "default" : "pointer" }}>
-            <div style={{ width: 28, height: 28, borderRadius: "50%", background: picked && (isCorrect || isPicked) ? color : "#E4E6E9", color: picked && (isCorrect || isPicked) ? "#fff" : C.ink2, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 600, flexShrink: 0 }}>{k.toUpperCase()}</div>
+            <div style={{ width: 28, height: 28, borderRadius: "50%", background: isPicked ? C.accent : "#E4E6E9", color: isPicked ? "#fff" : C.ink2, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 600, flexShrink: 0 }}>{k.toUpperCase()}</div>
             <span style={{ fontSize: 15, color }}>{q["option_" + k]}</span>
           </div>
         );
@@ -459,6 +505,7 @@ function Practice({ student, refresh }) {
     const prog = data.progress.find((p) => p.topic_id === topic.id);
     return <RoomPlay student={student} room={topic} questions={qs} alreadyDone={!!prog?.completed}
       onFinish={(correct, total) => api.finishPractice(student.id, topic.id, correct, total)}
+      onAbandon={(total) => api.abandonPractice(student.id, topic.id, total)}
       back={async () => { setTopic(null); await load(); await refresh(); }} />;
   }
 
