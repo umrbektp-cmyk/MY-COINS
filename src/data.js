@@ -39,6 +39,7 @@ export async function loadEverything() {
     students: students.data,
     team: team.data.map((m) => ({ ...m, groupIds: byTeacher[m.id] || [] })),
     reasons: reasons.data.map((r) => r.label),
+    reasonRows: reasons.data,
     ledger: ledger.data,
     payments: payments.data,
     attendance: attendance.data,
@@ -283,4 +284,88 @@ export async function finishPractice(studentId, topicId, correctCount, totalQ) {
     await awardCoins([studentId], coinsToPay, "Practice reward", `Practice · ${correctCount}/${totalQ}`, null);
   }
   return { paid: coinsToPay, firstTime };
+}
+
+// ============================================================
+// COIN SYSTEM UPDATES
+// ============================================================
+
+// ---------- Reasons with coin values ----------
+export const addReasonFull = (label, coinValue, category) =>
+  supabase.from("mc_reasons").insert({ label, coin_value: coinValue || 0, category: category || null }).select().single();
+export const updateReason = (id, patch) =>
+  supabase.from("mc_reasons").update(patch).eq("id", id);
+export const deleteReason = (id) =>
+  supabase.from("mc_reasons").delete().eq("id", id);
+
+// ---------- Global leaderboard ----------
+// Returns top N students across ALL groups by all-time balance,
+// plus the given student's own global rank.
+export async function loadGlobalRank(studentId, topN = 50) {
+  const { data, error } = await supabase
+    .from("mc_students").select("id,name,balance,group_id")
+    .order("balance", { ascending: false });
+  if (error) throw error;
+  const ranked = (data || []).map((s, i) => ({ ...s, rank: i + 1 }));
+  const me = ranked.find((s) => s.id === studentId) || null;
+  return { top: ranked.slice(0, topN), me, total: ranked.length };
+}
+
+// ---------- Auction ----------
+export async function loadAuction(studentId) {
+  const [settings, products, likes, comments] = await Promise.all([
+    supabase.from("mc_auction_settings").select("*").eq("id", 1).maybeSingle(),
+    supabase.from("mc_auction_products").select("*").order("sort_order"),
+    supabase.from("mc_auction_likes").select("*"),
+    supabase.from("mc_auction_comments").select("*").order("created_at"),
+  ]);
+  const bad = [settings, products, likes, comments].find((r) => r && r.error);
+  if (bad) throw bad.error;
+  return {
+    settings: settings.data || { auction_date: null, note: null },
+    products: products.data || [],
+    likes: likes.data || [],
+    comments: comments.data || [],
+    myLikes: (likes.data || []).filter((l) => l.student_id === studentId).map((l) => l.product_id),
+  };
+}
+export const setAuctionSettings = (date, note) =>
+  supabase.from("mc_auction_settings").update({ auction_date: date || null, note: note || null, updated_at: new Date().toISOString() }).eq("id", 1);
+export const addAuctionProduct = (p) =>
+  supabase.from("mc_auction_products").insert({ name: p.name, description: p.description || null, start_coins: p.startCoins || 0, sort_order: p.sortOrder || 0 }).select().single();
+export const updateAuctionProduct = (id, patch) =>
+  supabase.from("mc_auction_products").update(patch).eq("id", id);
+export const deleteAuctionProduct = (id) =>
+  supabase.from("mc_auction_products").delete().eq("id", id);
+export async function toggleAuctionLike(productId, studentId, liked) {
+  if (liked) return supabase.from("mc_auction_likes").delete().eq("product_id", productId).eq("student_id", studentId);
+  return supabase.from("mc_auction_likes").insert({ product_id: productId, student_id: studentId });
+}
+export const addAuctionComment = (productId, studentId, text) =>
+  supabase.from("mc_auction_comments").insert({ product_id: productId, student_id: studentId, text }).select().single();
+export const deleteAuctionComment = (id) =>
+  supabase.from("mc_auction_comments").delete().eq("id", id);
+
+// ---------- Anti-cheat: abandon a room/topic (locks it at 0 coins) ----------
+// Called when a student leaves a quiz before finishing. Marks the room done
+// with 0 coins so it can't be retried for coins.
+export async function abandonRoom(studentId, roomId, totalQ) {
+  const { data: existing } = await supabase
+    .from("mc_quiz_progress").select("id,completed").eq("student_id", studentId).eq("room_id", roomId).maybeSingle();
+  if (existing?.completed) return; // already done, nothing to lock
+  if (existing) {
+    await supabase.from("mc_quiz_progress").update({ completed: true, coins_earned: 0, best_score: 0, total_q: totalQ, updated_at: new Date().toISOString() }).eq("id", existing.id);
+  } else {
+    await supabase.from("mc_quiz_progress").insert({ student_id: studentId, room_id: roomId, completed: true, coins_earned: 0, best_score: 0, total_q: totalQ });
+  }
+}
+export async function abandonPractice(studentId, topicId, totalQ) {
+  const { data: existing } = await supabase
+    .from("mc_practice_progress").select("id,completed").eq("student_id", studentId).eq("topic_id", topicId).maybeSingle();
+  if (existing?.completed) return;
+  if (existing) {
+    await supabase.from("mc_practice_progress").update({ completed: true, coins_earned: 0, best_score: 0, total_q: totalQ, updated_at: new Date().toISOString() }).eq("id", existing.id);
+  } else {
+    await supabase.from("mc_practice_progress").insert({ student_id: studentId, topic_id: topicId, completed: true, coins_earned: 0, best_score: 0, total_q: totalQ });
+  }
 }
