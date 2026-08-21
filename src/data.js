@@ -78,13 +78,30 @@ export async function awardCoins(studentIds, amount, reason, note, awardedBy) {
   const { error } = await supabase.from("mc_ledger").insert(rows);
   if (error) throw error;
   for (const sid of studentIds) {
-    const { data: s } = await supabase.from("mc_students").select("balance,month_coins").eq("id", sid).single();
+    const { data: s } = await supabase.from("mc_students").select("balance,month_coins,tg_id,name").eq("id", sid).single();
     if (!s) continue;
     await supabase.from("mc_students").update({
       balance: s.balance + amount,
       month_coins: Math.max(0, s.month_coins + (amount > 0 ? amount : 0)),
     }).eq("id", sid);
+    // Notify via Telegram — but stay silent for quiz/practice rewards
+    const silent = reason === "Quiz reward" || reason === "Practice reward";
+    if (!silent && s.tg_id) notifyCoin(s.tg_id, s.name, amount, reason).catch(() => {});
   }
+}
+
+// Fire a Telegram message via the Netlify function. Best-effort; never blocks.
+async function notifyCoin(tgId, name, amount, reason) {
+  try {
+    await fetch("/.netlify/functions/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tg_id: tgId,
+        text: `${amount >= 0 ? "➕" : "➖"} ${Math.abs(amount)} coin${Math.abs(amount) > 1 ? "s" : ""}\n${reason}${amount >= 0 ? "" : ""}`,
+      }),
+    });
+  } catch (e) { /* ignore */ }
 }
 
 export const addReason = (label) => supabase.from("mc_reasons").insert({ label }).select().single();
