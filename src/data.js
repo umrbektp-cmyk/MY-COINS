@@ -91,17 +91,22 @@ export async function awardCoins(studentIds, amount, reason, note, awardedBy) {
 }
 
 // Fire a Telegram message via the Netlify function. Best-effort; never blocks.
-async function notifyCoin(tgId, name, amount, reason) {
+async function sendTelegram(tgId, text) {
+  if (!tgId) return { ok: false, skipped: true };
   try {
-    await fetch("/.netlify/functions/notify", {
+    const res = await fetch("/.netlify/functions/notify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tg_id: tgId,
-        text: `${amount >= 0 ? "➕" : "➖"} ${Math.abs(amount)} coin${Math.abs(amount) > 1 ? "s" : ""}\n${reason}${amount >= 0 ? "" : ""}`,
-      }),
+      body: JSON.stringify({ tg_id: tgId, text }),
     });
-  } catch (e) { /* ignore */ }
+    return await res.json().catch(() => ({ ok: false }));
+  } catch (e) { return { ok: false, error: String(e) }; }
+}
+
+async function notifyCoin(tgId, name, amount, reason) {
+  const sign = amount >= 0 ? "➕" : "➖";
+  const text = `${sign} <b>${Math.abs(amount)}</b> coin${Math.abs(amount) > 1 ? "s" : ""}\n${reason || ""}`;
+  return sendTelegram(tgId, text);
 }
 
 export const addReason = (label) => supabase.from("mc_reasons").insert({ label }).select().single();
@@ -139,9 +144,32 @@ export const applyToGroup = (name, phone, groupId, tgId) =>
 export async function approveApplication(ap) {
   const { error } = await supabase.from("mc_students").insert({ name: ap.name, phone: ap.phone, group_id: ap.group_id, tg_id: ap.tg_id });
   if (error) throw error;
+  // Notify the student they're in (best-effort)
+  if (ap.tg_id) {
+    const { data: g } = await supabase.from("mc_groups").select("name").eq("id", ap.group_id).maybeSingle();
+    const groupName = g?.name || "your group";
+    sendTelegram(ap.tg_id, `✅ <b>Tabriklaymiz!</b>\nSiz <b>${groupName}</b> guruhiga qabul qilindingiz. Xush kelibsiz! 🎉`).catch(() => {});
+  }
   return supabase.from("mc_applications").delete().eq("id", ap.id);
 }
 export const rejectApplication = (id) => supabase.from("mc_applications").delete().eq("id", id);
+
+// ---------- Admin broadcast: message ALL students at once ----------
+// Returns { sent, failed, total }. Runs in small batches to be gentle on Telegram.
+export async function broadcastToAll(text) {
+  const { data: students, error } = await supabase.from("mc_students").select("tg_id").not("tg_id", "is", null);
+  if (error) throw error;
+  const ids = (students || []).map((s) => s.tg_id).filter(Boolean);
+  let sent = 0, failed = 0;
+  const batchSize = 25;
+  for (let i = 0; i < ids.length; i += batchSize) {
+    const batch = ids.slice(i, i + batchSize);
+    const results = await Promise.all(batch.map((id) => sendTelegram(id, text)));
+    results.forEach((r) => { if (r && r.ok) sent++; else failed++; });
+    if (i + batchSize < ids.length) await new Promise((r) => setTimeout(r, 350)); // avoid rate limits
+  }
+  return { sent, failed, total: ids.length };
+}
 
 export const removeTeamMember = (id) => supabase.from("mc_team").delete().eq("id", id);
 export const createInvite = (role, code) => supabase.from("mc_invites").insert({ role, code }).select().single();
