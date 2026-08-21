@@ -4,7 +4,7 @@ import {
   ChevronLeft, ChevronDown, Plus, Users, Square, SquareCheck, Minus, ArrowRight,
   Clock, ShieldCheck, Wallet, CircleCheck, CircleAlert, Send, Calendar, Pencil,
   BarChart3, TrendingUp, Building, ClipboardCheck, CalendarCheck, Loader, Map as MapIcon,
-  Trash2, Upload, BookOpen,
+  Trash2, Upload, BookOpen, Gift, Heart, MessageCircle, ChevronRight,
 } from "lucide-react";
 import * as api from "./data.js";
 
@@ -159,7 +159,8 @@ function StudentApp({ db, identity, refresh }) {
         {tab === "board" && <Leaderboard db={db} student={student} />}
         {tab === "earn" && <EarnCoin student={student} db={db} refresh={refresh} />}
         {tab === "practice" && <Practice student={student} refresh={refresh} />}
-        {tab === "auction" && <Auction />}
+        {tab === "auction" && <AuctionView student={student} refresh={refresh} />}
+        {tab === "earn-info" && <HowToEarn db={db} back={() => setTab("home")} />}
         {tab === "history" && <CoinHistory student={student} ledger={ledger} back={() => setTab("home")} />}
         {tab === "attend" && <StudentAttendance student={student} db={db} back={() => setTab("home")} />}
       </div>
@@ -235,6 +236,9 @@ function StudentHome({ student, group, ledger, db, go }) {
         <MiniTile icon={ClipboardCheck} label="My attendance" tint={C.accentBg} tintInk={C.accentInk} onClick={() => go("attend")} />
         <MiniTile icon={Coins} label="Coin history" tint={C.purpleBg} tintInk={C.purpleInk} onClick={() => go("history")} />
       </div>
+      <div style={{ display: "flex", gap: 10, marginBottom: 8 }}>
+        <MiniTile icon={Gift} label="How to earn coins" tint={C.greenBg} tintInk={C.greenInk} onClick={() => go("earn-info")} />
+      </div>
     </div>
   );
 }
@@ -249,14 +253,32 @@ function Coin({ value }) {
 }
 
 function Leaderboard({ db, student }) {
-  const mates = db.students.filter((s) => s.group_id === student.group_id).sort((a, b) => b.month_coins - a.month_coins);
-  const top3 = mates.slice(0, 3), rest = mates.slice(3);
+  const [scope, setScope] = useState("group"); // group | global
   const group = db.groups.find((g) => g.id === student.group_id);
-  const pod = (r) => r === 0 ? { bg: C.gold, ink: C.goldInk, sub: C.goldInk2, av: 52, rim: C.goldRim } : r === 1 ? { bg: C.coinFace, ink: C.coinInk, sub: C.coinInk2, av: 44, rim: C.coinRim } : { bg: "#E0C9A8", ink: C.goldInk, sub: C.goldInk2, av: 44, rim: "#EAD9BF" };
+
   return (
     <div style={{ padding: 20 }}>
-      <div style={{ textAlign: "center", marginBottom: 6 }}><div style={{ fontSize: 16, fontWeight: 500 }}>This month</div><div style={{ fontSize: 12, color: C.muted }}>{group?.name}</div></div>
-      <div style={{ display: "flex", justifyContent: "center", alignItems: "flex-end", gap: 10, margin: "20px 0" }}>
+      <div style={{ textAlign: "center", marginBottom: 12 }}><div style={{ fontSize: 16, fontWeight: 500 }}>Leaderboard</div></div>
+      <div style={{ display: "flex", gap: 6, background: "#EDECE6", padding: 3, borderRadius: 10, marginBottom: 16 }}>
+        {[["group", "My group"], ["global", "All students"]].map(([k, l]) => (
+          <button key={k} onClick={() => setScope(k)} style={{ flex: 1, border: "none", borderRadius: 8, padding: "8px 0", cursor: "pointer", fontSize: 13, fontWeight: 500, background: scope === k ? C.card : "transparent", color: scope === k ? C.ink : C.ink2 }}>{l}</button>
+        ))}
+      </div>
+      {scope === "group"
+        ? <GroupBoard db={db} student={student} group={group} />
+        : <GlobalBoard db={db} student={student} />}
+    </div>
+  );
+}
+
+function GroupBoard({ db, student, group }) {
+  const mates = db.students.filter((s) => s.group_id === student.group_id).sort((a, b) => b.month_coins - a.month_coins);
+  const top3 = mates.slice(0, 3), rest = mates.slice(3);
+  const pod = (r) => r === 0 ? { bg: C.gold, ink: C.goldInk, sub: C.goldInk2, av: 52, rim: C.goldRim } : r === 1 ? { bg: C.coinFace, ink: C.coinInk, sub: C.coinInk2, av: 44, rim: C.coinRim } : { bg: "#E0C9A8", ink: C.goldInk, sub: C.goldInk2, av: 44, rim: "#EAD9BF" };
+  return (
+    <>
+      <div style={{ textAlign: "center", marginBottom: 6, fontSize: 12, color: C.muted }}>This month · {group?.name}</div>
+      <div style={{ display: "flex", justifyContent: "center", alignItems: "flex-end", gap: 10, margin: "16px 0" }}>
         {[1, 0, 2].map((idx) => { const s = top3[idx]; if (!s) return null; const p = pod(idx); const me = s.id === student.id;
           return (
             <div key={s.id} style={{ textAlign: "center" }}>
@@ -272,7 +294,38 @@ function Leaderboard({ db, student }) {
         })}
         {mates.length === 0 && <Empty msg="No students in this group yet." />}
       </div>
-    </div>
+    </>
+  );
+}
+
+function GlobalBoard({ db, student }) {
+  // rank ALL students by all-time balance
+  const ranked = db.students.slice().sort((a, b) => b.balance - a.balance).map((s, i) => ({ ...s, rank: i + 1 }));
+  const top = ranked.slice(0, 50);
+  const me = ranked.find((s) => s.id === student.id);
+  const meInTop = me && me.rank <= 50;
+  const groupName = (gid) => db.groups.find((g) => g.id === gid)?.name || "";
+  return (
+    <>
+      <div style={{ textAlign: "center", marginBottom: 10, fontSize: 12, color: C.muted }}>All-time · every student ({ranked.length})</div>
+      {me && <div style={{ ...glassCard, padding: "12px 16px", marginBottom: 12, background: C.accentBg, border: `0.5px solid #BBD8F5`, display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ fontSize: 18, fontWeight: 600, color: C.accentInk, minWidth: 40 }}>#{me.rank}</div>
+        <div style={{ flex: 1 }}><div style={{ fontSize: 14, fontWeight: 600, color: C.accentInk }}>You</div><div style={{ fontSize: 11, color: C.accentInk }}>{groupName(me.group_id)}</div></div>
+        <div style={{ fontSize: 16, fontWeight: 600, color: C.accentInk }}>{me.balance}</div>
+      </div>}
+      <div style={{ ...glassCard, overflow: "hidden" }}>
+        {top.map((s, i) => { const isMe = s.id === student.id;
+          const medal = s.rank === 1 ? C.gold : s.rank === 2 ? C.coinFace : s.rank === 3 ? "#E0C9A8" : null;
+          return <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderBottom: i < top.length - 1 ? `0.5px solid ${C.line}` : "none", background: isMe ? C.accentBg : "transparent" }}>
+            <span style={{ width: 26, textAlign: "center", fontSize: 13, fontWeight: s.rank <= 3 ? 700 : 400, color: s.rank <= 3 ? C.goldInk : C.muted }}>{s.rank}</span>
+            <div style={{ width: 30, height: 30, borderRadius: "50%", background: medal || "#E4E6E9", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: medal ? C.goldInk : C.ink2 }}>{initials(s.name)}</div>
+            <div style={{ flex: 1 }}><span style={{ fontSize: 14, fontWeight: isMe ? 600 : 400 }}>{isMe ? "You" : s.name.split(" ")[0]}</span><div style={{ fontSize: 11, color: C.muted }}>{groupName(s.group_id)}</div></div>
+            <span style={{ fontWeight: 500, fontSize: 14 }}>{s.balance}</span>
+          </div>;
+        })}
+        {ranked.length === 0 && <Empty msg="No students yet." />}
+      </div>
+    </>
   );
 }
 
@@ -567,14 +620,126 @@ function EarnComingSoon() {
   );
 }
 
-function Auction() {
+// ---------------- HOW TO EARN COINS (style C coloured cards) ----------------
+function HowToEarn({ db, back }) {
+  const tints = [
+    { bg: C.greenBg, icon: C.green, ink: C.greenInk, I: Wallet },
+    { bg: C.purpleBg, icon: C.purpleInk, ink: C.purpleInk, I: UserPlus },
+    { bg: C.amberBg, icon: C.amberInk, ink: C.amberInk2, I: CalendarCheck },
+    { bg: C.accentBg, icon: C.accentInk, ink: C.accentInk, I: BookOpen },
+    { bg: C.pinkBg, icon: C.pinkInk, ink: C.pinkInk, I: Coins },
+  ];
+  const rows = (db.reasonRows || []).filter((r) => (r.coin_value || 0) > 0).sort((a, b) => (b.coin_value || 0) - (a.coin_value || 0));
   return (
     <div style={{ padding: 20 }}>
-      <div style={{ textAlign: "center", padding: "24px 0 16px" }}>
-        <div style={{ width: 64, height: 64, borderRadius: "50%", background: C.card, border: `0.5px solid ${C.line}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 12px" }}><Gavel size={30} color={C.muted} /></div>
-        <div style={{ fontSize: 17, fontWeight: 500 }}>Monthly auction</div>
-        <div style={{ fontSize: 13, color: C.muted, marginTop: 4, maxWidth: 260, margin: "4px auto 0" }}>Spend your coins on real prizes. Opens at the end of the month.</div>
-        <Pill bg={C.warnBg} ink={C.warnInk} style={{ marginTop: 12 }}><Clock size={12} style={{ verticalAlign: -2, marginRight: 4 }} />Coming soon</Pill>
+      <button onClick={back} style={{ ...linkBtn, marginBottom: 14 }}><ChevronLeft size={16} /> Back</button>
+      <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 2 }}>How to earn coins</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>Ways to earn and how many coins each gives.</div>
+      {rows.length === 0 && <Empty msg="No earning methods set yet." />}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {rows.map((r, i) => { const t = tints[i % tints.length]; const I = t.I;
+          return (
+            <div key={r.id} style={{ background: t.bg, borderRadius: 14, padding: 14, display: "flex", alignItems: "center", gap: 12 }}>
+              <I size={26} color={t.icon} />
+              <span style={{ flex: 1, fontSize: 14, fontWeight: 500, color: t.ink }}>{r.label}</span>
+              <span style={{ fontSize: 20, fontWeight: 600, color: t.icon }}>+{r.coin_value}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- AUCTION (student view) ----------------
+function AuctionView({ student, refresh }) {
+  const [data, setData] = useState(null);
+  const [openProduct, setOpenProduct] = useState(null);
+
+  const load = async () => { const d = await api.loadAuction(student.id); setData(d); return d; };
+  useEffect(() => { load(); }, [student.id]);
+
+  if (!data) return <div style={{ padding: 20 }}><Empty msg="Loading…" /></div>;
+
+  if (openProduct) {
+    const p = data.products.find((x) => x.id === openProduct);
+    if (!p) { setOpenProduct(null); return null; }
+    return <AuctionProduct product={p} data={data} student={student} reload={load} back={() => setOpenProduct(null)} />;
+  }
+
+  const likeCount = (pid) => data.likes.filter((l) => l.product_id === pid).length;
+  const commentCount = (pid) => data.comments.filter((c) => c.product_id === pid).length;
+  const dateStr = data.settings.auction_date ? fmtDate(data.settings.auction_date) : null;
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ textAlign: "center", marginBottom: 4 }}><div style={{ fontSize: 18, fontWeight: 500 }}>Auction</div><div style={{ fontSize: 12, color: C.muted }}>Win prizes with your coins</div></div>
+      {dateStr && <div style={{ ...glassCard, padding: "12px 16px", margin: "14px 0", background: C.amberBg, border: `1px solid ${C.amber}`, display: "flex", alignItems: "center", gap: 10 }}>
+        <Calendar size={20} color={C.amberInk2} />
+        <div><div style={{ fontSize: 11, color: C.amberInk }}>Next auction</div><div style={{ fontSize: 15, fontWeight: 600, color: C.amberInk2 }}>{dateStr}</div></div>
+      </div>}
+      {data.settings.note && <div style={{ fontSize: 13, color: C.ink2, marginBottom: 12, textAlign: "center" }}>{data.settings.note}</div>}
+      <div style={{ ...glassCard, overflow: "hidden" }}>
+        {data.products.length === 0 && <Empty msg="No products yet — check back soon!" />}
+        {data.products.map((p, i) => {
+          const liked = data.myLikes.includes(p.id);
+          return (
+            <div key={p.id} onClick={() => setOpenProduct(p.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderBottom: i < data.products.length - 1 ? `0.5px solid ${C.line}` : "none", cursor: "pointer" }}>
+              <div style={{ width: 46, height: 46, borderRadius: 12, background: C.purpleBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Gift size={24} color={C.purpleInk} /></div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 14, fontWeight: 500 }}>{p.name}</div>
+                <div style={{ display: "flex", gap: 12, fontSize: 12, color: C.muted, marginTop: 3, alignItems: "center" }}>
+                  <span style={{ color: C.amberInk }}>from {p.start_coins} coins</span>
+                  <span style={{ color: liked ? C.pinkInk : C.muted, display: "flex", alignItems: "center", gap: 3 }}><Heart size={13} fill={liked ? C.pinkInk : "none"} /> {likeCount(p.id)}</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 3 }}><MessageCircle size={13} /> {commentCount(p.id)}</span>
+                </div>
+              </div>
+              <ChevronRight size={20} color={C.muted} />
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 11, color: C.muted, marginTop: 14, textAlign: "center", lineHeight: 1.5 }}>Bidding happens in person at the center on auction day. Like the prizes you want!</div>
+    </div>
+  );
+}
+
+function AuctionProduct({ product, data, student, reload, back }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const liked = data.myLikes.includes(product.id);
+  const likeCount = data.likes.filter((l) => l.product_id === product.id).length;
+  const comments = data.comments.filter((c) => c.product_id === product.id);
+  const nameOf = (sid) => data._students?.find?.((s) => s.id === sid)?.name || "Student";
+
+  const toggleLike = async () => { await api.toggleAuctionLike(product.id, student.id, liked); await reload(); };
+  const send = async () => { if (!text.trim()) return; setBusy(true); await api.addAuctionComment(product.id, student.id, text.trim()); setText(""); setBusy(false); await reload(); };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <button onClick={back} style={{ ...linkBtn, marginBottom: 14 }}><ChevronLeft size={16} /> Auction</button>
+      <div style={{ width: "100%", height: 140, borderRadius: 16, background: C.purpleBg, display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 14 }}><Gift size={54} color={C.purpleInk} /></div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ fontSize: 18, fontWeight: 500 }}>{product.name}</div>
+        <Pill bg={C.amberBg} ink={C.amberInk}>from {product.start_coins} coins</Pill>
+      </div>
+      {product.description && <div style={{ fontSize: 14, color: C.ink2, marginTop: 8, lineHeight: 1.6 }}>{product.description}</div>}
+      <div style={{ display: "flex", gap: 10, margin: "16px 0" }}>
+        <button onClick={toggleLike} style={{ ...ghostBtn, flex: 1, background: liked ? C.pinkBg : C.card, color: liked ? C.pinkInk : C.ink2, border: `0.5px solid ${liked ? "#EBC0CF" : C.lineStrong}` }}><Heart size={17} fill={liked ? C.pinkInk : "none"} /> {liked ? "Liked" : "Like"} · {likeCount}</button>
+      </div>
+      <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>Comments ({comments.length})</div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a comment…" style={{ ...inputStyle, flex: 1 }} />
+        <button disabled={!text.trim() || busy} onClick={send} style={{ ...solidBtnSm, opacity: text.trim() && !busy ? 1 : 0.4 }}><Send size={15} /></button>
+      </div>
+      <div style={{ ...glassCard, overflow: "hidden" }}>
+        {comments.length === 0 && <Empty msg="No comments yet. Be the first!" />}
+        {comments.map((c, i) => { const mine = c.student_id === student.id;
+          return <div key={c.id} style={{ padding: "10px 14px", borderBottom: i < comments.length - 1 ? `0.5px solid ${C.line}` : "none" }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 12, fontWeight: 500, color: mine ? C.accentInk : C.ink }}>{mine ? "You" : "Student"}</span><span style={{ fontSize: 11, color: C.muted }}>{fmtWhen(c.created_at)}</span></div>
+            <div style={{ fontSize: 14, marginTop: 2 }}>{c.text}</div>
+          </div>;
+        })}
       </div>
     </div>
   );
@@ -645,6 +810,8 @@ function AdminApp({ db, identity, refresh }) {
         <div style={{ display: "flex", gap: 14 }}>
           <button onClick={() => setTab("aAttend")} style={{ ...linkBtn, fontSize: 13, color: tab === "aAttend" ? C.ink : C.accentInk }}><ClipboardCheck size={16} /> Attendance</button>
           <button onClick={() => setTab("aQuiz")} style={{ ...linkBtn, fontSize: 13, color: tab === "aQuiz" ? C.ink : C.accentInk }}><BookOpen size={16} /> Quiz</button>
+          <button onClick={() => setTab("aAuction")} style={{ ...linkBtn, fontSize: 13, color: tab === "aAuction" ? C.ink : C.accentInk }}><Gift size={16} /> Auction</button>
+          <button onClick={() => setTab("aEarn")} style={{ ...linkBtn, fontSize: 13, color: tab === "aEarn" ? C.ink : C.accentInk }}><Coins size={16} /> Earn</button>
           {identity.role !== "teacher" && <button onClick={() => setTab("aPeople")} style={{ ...linkBtn, fontSize: 13, color: tab === "aPeople" ? C.ink : C.accentInk }}><UserPlus size={16} /> People</button>}
         </div>
       </div>
@@ -657,8 +824,10 @@ function AdminApp({ db, identity, refresh }) {
         {tab === "aPeople" && <AdminPeople db={db} refresh={refresh} />}
         {tab === "aAttend" && <AdminAttendance db={db} me={me} refresh={refresh} />}
         {tab === "aQuiz" && <AdminQuiz />}
+        {tab === "aAuction" && <AdminAuction student={me} />}
+        {tab === "aEarn" && <AdminEarnReasons db={db} refresh={refresh} />}
       </div>
-      <BottomNav tab={["aPeople", "aAttend", "aQuiz"].includes(tab) ? "" : tab} setTab={setTab} items={[
+      <BottomNav tab={["aPeople", "aAttend", "aQuiz", "aAuction", "aEarn"].includes(tab) ? "" : tab} setTab={setTab} items={[
         ["aAward", "Award", Coins], ["aPay", "Pay", Wallet], ["aIncome", "Income", BarChart3], ["aGroups", "Groups", Users], ["aRequests", pending ? `Joins (${pending})` : "Joins", Bell],
       ]} />
     </>
@@ -1092,6 +1261,127 @@ function parseCsv(text) {
     if (!p[0] || !p[1] || !p[2] || !p[3] || !p[4]) return null;
     return { question: p[0], a: p[1], b: p[2], c: p[3], d: p[4], correct };
   }).filter(Boolean);
+}
+
+// ---------------- ADMIN: AUCTION ----------------
+function AdminAuction({ student }) {
+  const [data, setData] = useState(null);
+  const [date, setDate] = useState("");
+  const [note, setNote] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [np, setNp] = useState({ name: "", description: "", startCoins: "" });
+  const [toast, setToast] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => { const d = await api.loadAuction(student?.id); setData(d); setDate(d.settings.auction_date || ""); setNote(d.settings.note || ""); return d; };
+  useEffect(() => { load(); }, []);
+  if (!data) return <div style={{ padding: 20 }}><Empty msg="Loading…" /></div>;
+  const flash = (m) => { setToast(m); setTimeout(() => setToast(""), 2000); };
+
+  const saveSettings = async () => { await api.setAuctionSettings(date || null, note || null); flash("Saved"); await load(); };
+  const addProduct = async () => {
+    if (!np.name.trim()) return;
+    setBusy(true);
+    await api.addAuctionProduct({ name: np.name.trim(), description: np.description.trim(), startCoins: Number(np.startCoins) || 0, sortOrder: data.products.length });
+    setNp({ name: "", description: "", startCoins: "" }); setAdding(false); setBusy(false); await load(); flash("Product added");
+  };
+  const del = async (id) => { await api.deleteAuctionProduct(id); await load(); flash("Deleted"); };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 2 }}>Auction manager</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Set the date, add prizes with a starting coin price.</div>
+
+      <div style={{ ...glassCard, padding: 14, marginBottom: 16 }}>
+        <Label>Auction date</Label>
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={inputStyle} />
+        <div style={{ marginTop: 10 }}><Label>Note (optional)</Label><input placeholder="e.g. Bring your coins!" value={note} onChange={(e) => setNote(e.target.value)} style={inputStyle} /></div>
+        <button onClick={saveSettings} style={{ ...solidBtn, marginTop: 10 }}>Save date &amp; note</button>
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <span style={{ fontSize: 13, fontWeight: 500 }}>Products ({data.products.length})</span>
+        <button onClick={() => setAdding((a) => !a)} style={solidBtnSm}><Plus size={14} /> Product</button>
+      </div>
+      {adding && <div style={{ ...glassCard, padding: 14, marginBottom: 12 }}>
+        <Label>Name</Label>
+        <input placeholder="e.g. AirPods" value={np.name} onChange={(e) => setNp({ ...np, name: e.target.value })} style={inputStyle} />
+        <div style={{ marginTop: 8 }}><Label>Description (optional)</Label><input placeholder="Short description" value={np.description} onChange={(e) => setNp({ ...np, description: e.target.value })} style={inputStyle} /></div>
+        <div style={{ marginTop: 8 }}><Label>Starting coins</Label><input placeholder="e.g. 300" value={np.startCoins} onChange={(e) => setNp({ ...np, startCoins: e.target.value.replace(/\D/g, "") })} style={inputStyle} /></div>
+        <button disabled={busy} onClick={addProduct} style={{ ...solidBtn, marginTop: 10 }}>{busy ? "Saving…" : "Add product"}</button>
+      </div>}
+
+      <div style={{ ...glassCard, overflow: "hidden" }}>
+        {data.products.length === 0 && <Empty msg="No products yet." />}
+        {data.products.map((p, i) => {
+          const likes = data.likes.filter((l) => l.product_id === p.id).length;
+          const comments = data.comments.filter((c) => c.product_id === p.id).length;
+          return <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderBottom: i < data.products.length - 1 ? `0.5px solid ${C.line}` : "none" }}>
+            <div style={{ width: 38, height: 38, borderRadius: 10, background: C.purpleBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Gift size={20} color={C.purpleInk} /></div>
+            <div style={{ flex: 1 }}><div style={{ fontSize: 14 }}>{p.name}</div><div style={{ fontSize: 11, color: C.muted }}>from {p.start_coins} coins · <Heart size={11} style={{ verticalAlign: -1 }} /> {likes} · <MessageCircle size={11} style={{ verticalAlign: -1 }} /> {comments}</div></div>
+            <button onClick={() => del(p.id)} style={ghostBtnSm}><Trash2 size={14} color={C.red} /></button>
+          </div>;
+        })}
+      </div>
+      {toast && <Toast>{toast}</Toast>}
+    </div>
+  );
+}
+
+// ---------------- ADMIN: EARN REASONS (coin values) ----------------
+function AdminEarnReasons({ db, refresh }) {
+  const [adding, setAdding] = useState(false);
+  const [nr, setNr] = useState({ label: "", coin: "" });
+  const [edit, setEdit] = useState(null);
+  const [editVal, setEditVal] = useState({ label: "", coin: "" });
+  const [toast, setToast] = useState("");
+  const rows = (db.reasonRows || []).slice().sort((a, b) => (b.coin_value || 0) - (a.coin_value || 0));
+  const flash = (m) => { setToast(m); setTimeout(() => setToast(""), 2000); };
+
+  const add = async () => { if (!nr.label.trim()) return; await api.addReasonFull(nr.label.trim(), Number(nr.coin) || 0); setNr({ label: "", coin: "" }); setAdding(false); await refresh(); flash("Added"); };
+  const save = async (id) => { await api.updateReason(id, { label: editVal.label, coin_value: Number(editVal.coin) || 0 }); setEdit(null); await refresh(); flash("Saved"); };
+  const del = async (id) => { await api.deleteReason(id); await refresh(); flash("Deleted"); };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+        <div style={{ fontSize: 16, fontWeight: 500 }}>Ways to earn coins</div>
+        <button onClick={() => setAdding((a) => !a)} style={solidBtnSm}><Plus size={14} /> Reason</button>
+      </div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Set reasons and coin values. Students see these in "How to earn".</div>
+      {adding && <div style={{ ...glassCard, padding: 14, marginBottom: 12 }}>
+        <Label>Reason</Label>
+        <input placeholder="e.g. Invite a friend to the course" value={nr.label} onChange={(e) => setNr({ ...nr, label: e.target.value })} style={inputStyle} />
+        <div style={{ marginTop: 8 }}><Label>Coins</Label><input placeholder="e.g. 100" value={nr.coin} onChange={(e) => setNr({ ...nr, coin: e.target.value.replace(/\D/g, "") })} style={inputStyle} /></div>
+        <button onClick={add} style={{ ...solidBtn, marginTop: 10 }}>Add</button>
+      </div>}
+      <div style={{ ...glassCard, overflow: "hidden" }}>
+        {rows.length === 0 && <Empty msg="No reasons yet." />}
+        {rows.map((r, i) => (
+          <div key={r.id} style={{ padding: "11px 14px", borderBottom: i < rows.length - 1 ? `0.5px solid ${C.line}` : "none" }}>
+            {edit === r.id ? (
+              <div>
+                <input value={editVal.label} onChange={(e) => setEditVal({ ...editVal, label: e.target.value })} style={inputStyle} />
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <input value={editVal.coin} onChange={(e) => setEditVal({ ...editVal, coin: e.target.value.replace(/\D/g, "") })} style={{ ...inputStyle, width: 90 }} />
+                  <button onClick={() => save(r.id)} style={{ ...solidBtnSm, flex: 1 }}>Save</button>
+                  <button onClick={() => setEdit(null)} style={ghostBtnSm}><X size={15} /></button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ flex: 1, fontSize: 14 }}>{r.label}</span>
+                <span style={{ fontSize: 15, fontWeight: 600, color: C.amberInk }}>{r.coin_value ? `+${r.coin_value}` : "—"}</span>
+                <button onClick={() => { setEdit(r.id); setEditVal({ label: r.label, coin: String(r.coin_value || "") }); }} style={ghostBtnSm}><Pencil size={13} color={C.ink2} /></button>
+                <button onClick={() => del(r.id)} style={ghostBtnSm}><Trash2 size={13} color={C.red} /></button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {toast && <Toast>{toast}</Toast>}
+    </div>
+  );
 }
 
 // ---------------- shared UI ----------------
