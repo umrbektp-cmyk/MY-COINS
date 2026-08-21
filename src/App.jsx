@@ -622,22 +622,26 @@ function EarnComingSoon() {
 
 // ---------------- HOW TO EARN COINS (style C coloured cards) ----------------
 function HowToEarn({ db, back }) {
-  const tints = [
+  const earnTints = [
     { bg: C.greenBg, icon: C.green, ink: C.greenInk, I: Wallet },
     { bg: C.purpleBg, icon: C.purpleInk, ink: C.purpleInk, I: UserPlus },
     { bg: C.amberBg, icon: C.amberInk, ink: C.amberInk2, I: CalendarCheck },
     { bg: C.accentBg, icon: C.accentInk, ink: C.accentInk, I: BookOpen },
     { bg: C.pinkBg, icon: C.pinkInk, ink: C.pinkInk, I: Coins },
   ];
-  const rows = (db.reasonRows || []).filter((r) => (r.coin_value || 0) > 0).sort((a, b) => (b.coin_value || 0) - (a.coin_value || 0));
+  const all = db.reasonRows || [];
+  const earn = all.filter((r) => (r.coin_value || 0) > 0).sort((a, b) => b.coin_value - a.coin_value);
+  const lose = all.filter((r) => (r.coin_value || 0) < 0).sort((a, b) => a.coin_value - b.coin_value);
   return (
     <div style={{ padding: 20 }}>
       <button onClick={back} style={{ ...linkBtn, marginBottom: 14 }}><ChevronLeft size={16} /> Back</button>
-      <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 2 }}>How to earn coins</div>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>Ways to earn and how many coins each gives.</div>
-      {rows.length === 0 && <Empty msg="No earning methods set yet." />}
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {rows.map((r, i) => { const t = tints[i % tints.length]; const I = t.I;
+      <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 2 }}>Coins guide</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>How to earn coins — and what makes you lose them.</div>
+
+      <div style={{ fontSize: 13, fontWeight: 600, color: C.green, marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Coins size={16} /> How to earn</div>
+      {earn.length === 0 && <Empty msg="No earning methods set yet." />}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 }}>
+        {earn.map((r, i) => { const t = earnTints[i % earnTints.length]; const I = t.I;
           return (
             <div key={r.id} style={{ background: t.bg, borderRadius: 14, padding: 14, display: "flex", alignItems: "center", gap: 12 }}>
               <I size={26} color={t.icon} />
@@ -647,6 +651,19 @@ function HowToEarn({ db, back }) {
           );
         })}
       </div>
+
+      {lose.length > 0 && <>
+        <div style={{ fontSize: 13, fontWeight: 600, color: C.red, marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><CircleAlert size={16} /> What makes you lose coins</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {lose.map((r) => (
+            <div key={r.id} style={{ background: C.redBg, borderRadius: 14, padding: 14, display: "flex", alignItems: "center", gap: 12 }}>
+              <CircleAlert size={26} color={C.red} />
+              <span style={{ flex: 1, fontSize: 14, fontWeight: 500, color: C.redInk }}>{r.label}</span>
+              <span style={{ fontSize: 20, fontWeight: 600, color: C.red }}>{r.coin_value}</span>
+            </div>
+          ))}
+        </div>
+      </>}
     </div>
   );
 }
@@ -805,14 +822,19 @@ function AdminApp({ db, identity, refresh }) {
   const pending = db.applications.length;
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 18px 0" }}>
-        <div style={{ fontWeight: 500, fontSize: 15 }}>Premier · {roleLabel(identity.role)}</div>
-        <div style={{ display: "flex", gap: 14 }}>
-          <button onClick={() => setTab("aAttend")} style={{ ...linkBtn, fontSize: 13, color: tab === "aAttend" ? C.ink : C.accentInk }}><ClipboardCheck size={16} /> Attendance</button>
-          <button onClick={() => setTab("aQuiz")} style={{ ...linkBtn, fontSize: 13, color: tab === "aQuiz" ? C.ink : C.accentInk }}><BookOpen size={16} /> Quiz</button>
-          <button onClick={() => setTab("aAuction")} style={{ ...linkBtn, fontSize: 13, color: tab === "aAuction" ? C.ink : C.accentInk }}><Gift size={16} /> Auction</button>
-          <button onClick={() => setTab("aEarn")} style={{ ...linkBtn, fontSize: 13, color: tab === "aEarn" ? C.ink : C.accentInk }}><Coins size={16} /> Earn</button>
-          {identity.role !== "teacher" && <button onClick={() => setTab("aPeople")} style={{ ...linkBtn, fontSize: 13, color: tab === "aPeople" ? C.ink : C.accentInk }}><UserPlus size={16} /> People</button>}
+      <div style={{ padding: "14px 0 6px" }}>
+        <div style={{ fontWeight: 500, fontSize: 15, padding: "0 18px 8px" }}>Premier · {roleLabel(identity.role)}</div>
+        <div style={{ display: "flex", gap: 8, overflowX: "auto", padding: "0 18px 4px", WebkitOverflowScrolling: "touch" }}>
+          {[
+            ["aAttend", "Attendance", ClipboardCheck],
+            ["aQuiz", "Quiz", BookOpen],
+            ["aAuction", "Auction", Gift],
+            ["aEarn", "Earn", Coins],
+            ...(identity.role !== "teacher" ? [["aPeople", "People", UserPlus], ["aSend", "Send", Send]] : []),
+          ].map(([k, label, Icon]) => {
+            const on = tab === k;
+            return <button key={k} onClick={() => setTab(k)} style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 5, fontSize: 13, fontFamily: "inherit", cursor: "pointer", border: `0.5px solid ${on ? C.accent : C.line}`, background: on ? C.accentBg : C.card, color: on ? C.accentInk : C.ink2, borderRadius: 20, padding: "7px 13px" }}><Icon size={15} /> {label}</button>;
+          })}
         </div>
       </div>
       <div style={{ minHeight: 460 }}>
@@ -826,8 +848,9 @@ function AdminApp({ db, identity, refresh }) {
         {tab === "aQuiz" && <AdminQuiz />}
         {tab === "aAuction" && <AdminAuction student={me} />}
         {tab === "aEarn" && <AdminEarnReasons db={db} refresh={refresh} />}
+        {tab === "aSend" && <AdminBroadcast />}
       </div>
-      <BottomNav tab={["aPeople", "aAttend", "aQuiz", "aAuction", "aEarn"].includes(tab) ? "" : tab} setTab={setTab} items={[
+      <BottomNav tab={["aPeople", "aAttend", "aQuiz", "aAuction", "aEarn", "aSend"].includes(tab) ? "" : tab} setTab={setTab} items={[
         ["aAward", "Award", Coins], ["aPay", "Pay", Wallet], ["aIncome", "Income", BarChart3], ["aGroups", "Groups", Users], ["aRequests", pending ? `Joins (${pending})` : "Joins", Bell],
       ]} />
     </>
@@ -1331,55 +1354,141 @@ function AdminAuction({ student }) {
 // ---------------- ADMIN: EARN REASONS (coin values) ----------------
 function AdminEarnReasons({ db, refresh }) {
   const [adding, setAdding] = useState(false);
-  const [nr, setNr] = useState({ label: "", coin: "" });
+  const [nr, setNr] = useState({ label: "", coin: "", kind: "earn" });
   const [edit, setEdit] = useState(null);
-  const [editVal, setEditVal] = useState({ label: "", coin: "" });
+  const [editVal, setEditVal] = useState({ label: "", coin: "", kind: "earn" });
   const [toast, setToast] = useState("");
-  const rows = (db.reasonRows || []).slice().sort((a, b) => (b.coin_value || 0) - (a.coin_value || 0));
+  const all = (db.reasonRows || []).slice();
+  const earnRows = all.filter((r) => (r.coin_value || 0) >= 0).sort((a, b) => (b.coin_value || 0) - (a.coin_value || 0));
+  const loseRows = all.filter((r) => (r.coin_value || 0) < 0).sort((a, b) => (a.coin_value || 0) - (b.coin_value || 0));
   const flash = (m) => { setToast(m); setTimeout(() => setToast(""), 2000); };
 
-  const add = async () => { if (!nr.label.trim()) return; await api.addReasonFull(nr.label.trim(), Number(nr.coin) || 0); setNr({ label: "", coin: "" }); setAdding(false); await refresh(); flash("Added"); };
-  const save = async (id) => { await api.updateReason(id, { label: editVal.label, coin_value: Number(editVal.coin) || 0 }); setEdit(null); await refresh(); flash("Saved"); };
+  const signed = (kind, coin) => (kind === "lose" ? -1 : 1) * (Number(coin) || 0);
+  const add = async () => { if (!nr.label.trim()) return; await api.addReasonFull(nr.label.trim(), signed(nr.kind, nr.coin)); setNr({ label: "", coin: "", kind: "earn" }); setAdding(false); await refresh(); flash("Added"); };
+  const save = async (id) => { await api.updateReason(id, { label: editVal.label, coin_value: signed(editVal.kind, editVal.coin) }); setEdit(null); await refresh(); flash("Saved"); };
   const del = async (id) => { await api.deleteReason(id); await refresh(); flash("Deleted"); };
+
+  const KindToggle = ({ val, set }) => (
+    <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+      {[["earn", "Earn +", C.green, C.greenBg], ["lose", "Lose −", C.red, C.redBg]].map(([k, l, col, bg]) => (
+        <button key={k} onClick={() => set(k)} style={{ flex: 1, border: `1px solid ${val === k ? col : C.line}`, background: val === k ? bg : C.card, color: val === k ? col : C.ink2, borderRadius: 8, padding: "7px 0", fontSize: 13, fontWeight: 500, cursor: "pointer", fontFamily: "inherit" }}>{l}</button>
+      ))}
+    </div>
+  );
+
+  const Row = ({ r, i, n, negative }) => (
+    <div style={{ padding: "11px 14px", borderBottom: i < n - 1 ? `0.5px solid ${C.line}` : "none" }}>
+      {edit === r.id ? (
+        <div>
+          <KindToggle val={editVal.kind} set={(k) => setEditVal({ ...editVal, kind: k })} />
+          <input value={editVal.label} onChange={(e) => setEditVal({ ...editVal, label: e.target.value })} style={inputStyle} />
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <input value={editVal.coin} onChange={(e) => setEditVal({ ...editVal, coin: e.target.value.replace(/\D/g, "") })} style={{ ...inputStyle, width: 90 }} />
+            <button onClick={() => save(r.id)} style={{ ...solidBtnSm, flex: 1 }}>Save</button>
+            <button onClick={() => setEdit(null)} style={ghostBtnSm}><X size={15} /></button>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ flex: 1, fontSize: 14 }}>{r.label}</span>
+          <span style={{ fontSize: 15, fontWeight: 600, color: negative ? C.red : C.green }}>{negative ? "" : "+"}{r.coin_value}</span>
+          <button onClick={() => { setEdit(r.id); setEditVal({ label: r.label, coin: String(Math.abs(r.coin_value || 0) || ""), kind: (r.coin_value || 0) < 0 ? "lose" : "earn" }); }} style={ghostBtnSm}><Pencil size={13} color={C.ink2} /></button>
+          <button onClick={() => del(r.id)} style={ghostBtnSm}><Trash2 size={13} color={C.red} /></button>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div style={{ padding: 20 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-        <div style={{ fontSize: 16, fontWeight: 500 }}>Ways to earn coins</div>
+        <div style={{ fontSize: 16, fontWeight: 500 }}>Coin reasons</div>
         <button onClick={() => setAdding((a) => !a)} style={solidBtnSm}><Plus size={14} /> Reason</button>
       </div>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Set reasons and coin values. Students see these in "How to earn".</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Set what earns (+) and what loses (−) coins. Students see both.</div>
       {adding && <div style={{ ...glassCard, padding: 14, marginBottom: 12 }}>
+        <Label>Type</Label>
+        <KindToggle val={nr.kind} set={(k) => setNr({ ...nr, kind: k })} />
         <Label>Reason</Label>
-        <input placeholder="e.g. Invite a friend to the course" value={nr.label} onChange={(e) => setNr({ ...nr, label: e.target.value })} style={inputStyle} />
-        <div style={{ marginTop: 8 }}><Label>Coins</Label><input placeholder="e.g. 100" value={nr.coin} onChange={(e) => setNr({ ...nr, coin: e.target.value.replace(/\D/g, "") })} style={inputStyle} /></div>
+        <input placeholder={nr.kind === "lose" ? "e.g. Late to class" : "e.g. Invite a friend"} value={nr.label} onChange={(e) => setNr({ ...nr, label: e.target.value })} style={inputStyle} />
+        <div style={{ marginTop: 8 }}><Label>Coins ({nr.kind === "lose" ? "will be −" : "will be +"})</Label><input placeholder="e.g. 100" value={nr.coin} onChange={(e) => setNr({ ...nr, coin: e.target.value.replace(/\D/g, "") })} style={inputStyle} /></div>
         <button onClick={add} style={{ ...solidBtn, marginTop: 10 }}>Add</button>
       </div>}
+
+      <div style={{ fontSize: 12, fontWeight: 600, color: C.green, margin: "4px 0 6px", textTransform: "uppercase", letterSpacing: 0.5 }}>Earn coins (+)</div>
+      <div style={{ ...glassCard, overflow: "hidden", marginBottom: 16 }}>
+        {earnRows.length === 0 && <Empty msg="No earning reasons yet." />}
+        {earnRows.map((r, i) => <Row key={r.id} r={r} i={i} n={earnRows.length} negative={false} />)}
+      </div>
+
+      <div style={{ fontSize: 12, fontWeight: 600, color: C.red, margin: "4px 0 6px", textTransform: "uppercase", letterSpacing: 0.5 }}>Lose coins (−)</div>
       <div style={{ ...glassCard, overflow: "hidden" }}>
-        {rows.length === 0 && <Empty msg="No reasons yet." />}
-        {rows.map((r, i) => (
-          <div key={r.id} style={{ padding: "11px 14px", borderBottom: i < rows.length - 1 ? `0.5px solid ${C.line}` : "none" }}>
-            {edit === r.id ? (
-              <div>
-                <input value={editVal.label} onChange={(e) => setEditVal({ ...editVal, label: e.target.value })} style={inputStyle} />
-                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                  <input value={editVal.coin} onChange={(e) => setEditVal({ ...editVal, coin: e.target.value.replace(/\D/g, "") })} style={{ ...inputStyle, width: 90 }} />
-                  <button onClick={() => save(r.id)} style={{ ...solidBtnSm, flex: 1 }}>Save</button>
-                  <button onClick={() => setEdit(null)} style={ghostBtnSm}><X size={15} /></button>
-                </div>
-              </div>
-            ) : (
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <span style={{ flex: 1, fontSize: 14 }}>{r.label}</span>
-                <span style={{ fontSize: 15, fontWeight: 600, color: C.amberInk }}>{r.coin_value ? `+${r.coin_value}` : "—"}</span>
-                <button onClick={() => { setEdit(r.id); setEditVal({ label: r.label, coin: String(r.coin_value || "") }); }} style={ghostBtnSm}><Pencil size={13} color={C.ink2} /></button>
-                <button onClick={() => del(r.id)} style={ghostBtnSm}><Trash2 size={13} color={C.red} /></button>
-              </div>
-            )}
-          </div>
-        ))}
+        {loseRows.length === 0 && <Empty msg="No docking reasons yet." />}
+        {loseRows.map((r, i) => <Row key={r.id} r={r} i={i} n={loseRows.length} negative={true} />)}
       </div>
       {toast && <Toast>{toast}</Toast>}
+    </div>
+  );
+}
+
+// ---------------- ADMIN: BROADCAST ----------------
+function AdminBroadcast() {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const [confirm, setConfirm] = useState(false);
+
+  const send = async () => {
+    if (!text.trim()) return;
+    setBusy(true); setResult(null);
+    try {
+      const r = await api.broadcastToAll(text.trim());
+      setResult(r);
+    } catch (e) {
+      setResult({ error: String(e.message || e) });
+    }
+    setBusy(false); setConfirm(false);
+  };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 2 }}>Send announcement</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Sends a Telegram message to every student who has opened the app.</div>
+
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="Type your message to all students…"
+        rows={5}
+        style={{ ...inputStyle, resize: "vertical", lineHeight: 1.5 }}
+      />
+      <div style={{ fontSize: 11, color: C.muted, margin: "6px 0 12px" }}>Tip: you can use <b>&lt;b&gt;bold&lt;/b&gt;</b> and line breaks. Photos coming later.</div>
+
+      {!confirm ? (
+        <button disabled={!text.trim()} onClick={() => setConfirm(true)} style={{ ...solidBtn, opacity: text.trim() ? 1 : 0.4 }}><Send size={16} /> Send to all students</button>
+      ) : (
+        <div style={{ ...glassCard, padding: 14, background: C.warnBg, border: `1px solid ${C.amber}` }}>
+          <div style={{ fontSize: 14, fontWeight: 500, color: C.amberInk2, marginBottom: 4 }}>Send to everyone?</div>
+          <div style={{ fontSize: 13, color: C.amberInk, marginBottom: 12 }}>This message goes to all students at once. This can't be undone.</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button disabled={busy} onClick={send} style={{ ...solidBtn, flex: 1 }}>{busy ? "Sending…" : "Yes, send now"}</button>
+            <button disabled={busy} onClick={() => setConfirm(false)} style={ghostBtn}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {result && !result.error && (
+        <div style={{ ...glassCard, padding: 14, marginTop: 14, background: C.greenBg, border: `1px solid ${C.green}` }}>
+          <div style={{ fontSize: 14, fontWeight: 500, color: C.greenInk }}>Sent!</div>
+          <div style={{ fontSize: 13, color: C.greenInk, marginTop: 4 }}>Delivered to {result.sent} of {result.total} students.{result.failed > 0 ? ` ${result.failed} couldn't be reached (they may not have opened the app).` : ""}</div>
+        </div>
+      )}
+      {result && result.error && (
+        <div style={{ ...glassCard, padding: 14, marginTop: 14, background: C.redBg, border: `1px solid ${C.red}` }}>
+          <div style={{ fontSize: 14, fontWeight: 500, color: C.redInk }}>Something went wrong</div>
+          <div style={{ fontSize: 13, color: C.redInk, marginTop: 4 }}>{result.error}</div>
+        </div>
+      )}
     </div>
   );
 }
