@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import * as api from "./data.js";
 
+const LATE_FEE = 30; // coins docked per "Dock late fee" tap
 const C = {
   bg: "#F6F5F1", card: "#FFFFFF", ink: "#2C2C2A", ink2: "#5F656D", muted: "#8A9098",
   line: "#ECEAE4", lineStrong: "#DCD9D1", coinFace: "#DDE0E4", coinRim: "#F0F2F4",
@@ -400,7 +401,10 @@ function StageRooms({ stage, rooms, progress, questions, openRoom, back }) {
     <div style={{ padding: 20 }}>
       <button onClick={back} style={{ ...linkBtn, marginBottom: 14 }}><ChevronLeft size={16} /> Stages</button>
       <div style={{ fontSize: 16, fontWeight: 500 }}>{stage?.title}</div>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>{stage?.level} · tap a room to play</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>{stage?.level} · tap a room to play</div>
+      <div style={{ ...glassCard, padding: 12, marginBottom: 14, background: C.amberBg, border: `0.5px solid ${C.amber}` }}>
+        <div style={{ fontSize: 13, color: C.amberInk2, lineHeight: 1.5 }}>🎯 Finish all rooms in this stage to become an <b>Expert at {stage?.level} level</b>! Complete each room in order.</div>
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         {rooms.map((r, i) => {
           const prog = progress.find((p) => p.room_id === r.id);
@@ -443,11 +447,15 @@ function RoomPlay({ student, room, questions, alreadyDone, back, onFinish, onAba
     return (
       <div style={{ padding: 20, textAlign: "center" }}>
         <div style={{ width: 72, height: 72, borderRadius: "50%", background: C.warnBg, border: `2px solid ${C.amber}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "20px auto 16px" }}><CircleAlert size={34} color={C.amberInk2} /></div>
-        <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 8 }}>Diqqat!</div>
+        <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 4 }}>{room?.title || "Room"}</div>
+        {room?.description && <div style={{ ...glassCard, padding: 14, textAlign: "left", marginBottom: 12, background: C.accentBg, border: `0.5px solid #BBD8F5` }}>
+          <div style={{ fontSize: 13, color: C.accentInk, lineHeight: 1.6 }}>{room.description}</div>
+        </div>}
+        <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 8, color: C.amberInk2 }}>Diqqat!</div>
         <div style={{ ...glassCard, padding: 16, textAlign: "left", marginBottom: 16 }}>
           <div style={{ fontSize: 14, color: C.ink, lineHeight: 1.7 }}>
             • Bu xonada {questions.length} ta savol bor.<br />
-            • Har bir to‘g‘ri javob uchun <b>1 tanga</b> olasiz.<br />
+            • Har 2 ta to‘g‘ri javob uchun <b>1 tanga</b> olasiz.<br />
             • Tangalar faqat xonani <b>oxirigacha</b> tugatgach beriladi.<br />
             • Agar tugatmasdan chiqib ketsangiz, bu xona <b>0 tanga</b> bilan yopiladi va qayta urinib bo‘lmaydi.<br />
             • Javoblar faqat oxirida ko‘rsatiladi.
@@ -934,6 +942,12 @@ function AdminPayments({ db, me, refresh }) {
   const saveFee = async () => { await api.updateGroupFee(groupId, Number(feeVal) || 0, Number(dueVal) || 1); setEditFee(false); await refresh(); };
   const mark = async (s) => { setBusy(s.id); await api.registerPayment(s, group, db.cycle, me?.id); setToast(`${s.name.split(" ")[0]} paid · +${group.payment_coin}`); setBusy(""); await refresh(); setTimeout(() => setToast(""), 2200); };
   const undo = async (s) => { setBusy(s.id); await api.undoPayment(s.id, db.cycle); setBusy(""); await refresh(); };
+  const dock = async (s) => { setBusy(s.id); await api.awardCoins([s.id], -LATE_FEE, "Late payment", db.cycle, me?.id); setToast(`${s.name.split(" ")[0]} · −${LATE_FEE} late fee`); setBusy(""); await refresh(); setTimeout(() => setToast(""), 2200); };
+
+  // how many times this student was already docked for late payment this cycle
+  const dockCount = (sid) => db.ledger.filter((l) => l.student_id === sid && l.reason === "Late payment" && l.note === db.cycle).length;
+  const today = new Date().getDate();
+  const overdue = group ? today > group.due_day : false;
 
   return (
     <div style={{ padding: 20 }}>
@@ -945,10 +959,22 @@ function AdminPayments({ db, me, refresh }) {
         {!editFee ? <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><div><div style={{ fontSize: 12, color: C.muted }}>Fee · due day</div><div style={{ fontSize: 15, fontWeight: 500 }}>{fmtSom(group.fee)} · <Calendar size={13} style={{ verticalAlign: -2 }} /> {ordinal(group.due_day)}</div></div><button onClick={() => { setFeeVal(String(group.fee)); setDueVal(String(group.due_day)); setEditFee(true); }} style={ghostBtnSm}><Pencil size={14} color={C.ink2} /></button></div>
           : <div><div style={{ display: "flex", gap: 8 }}><div style={{ flex: 2 }}><Label>Fee (so'm)</Label><input value={feeVal} onChange={(e) => setFeeVal(e.target.value.replace(/\D/g, ""))} style={inputStyle} /></div><div style={{ flex: 1 }}><Label>Due day</Label><input value={dueVal} onChange={(e) => setDueVal(e.target.value.replace(/\D/g, ""))} style={inputStyle} /></div></div><div style={{ display: "flex", gap: 8, marginTop: 10 }}><button onClick={saveFee} style={{ ...solidBtn, flex: 1 }}>Save</button><button onClick={() => setEditFee(false)} style={{ ...ghostBtn, flex: 1 }}>Cancel</button></div></div>}
       </div>}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}><span style={{ fontSize: 13, color: C.ink2 }}><b>{paidCount}</b> / {roster.length} paid</span></div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}><span style={{ fontSize: 13, color: C.ink2 }}><b>{paidCount}</b> / {roster.length} paid</span>{overdue && <span style={{ fontSize: 11, color: C.red, background: C.redBg, padding: "3px 8px", borderRadius: 12 }}>Past due day ({ordinal(group.due_day)})</span>}</div>
       <div style={{ ...glassCard, overflow: "hidden" }}>
-        {roster.map((s, i) => { const paid = paidSet.has(s.id);
-          return <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderBottom: i < roster.length - 1 ? `0.5px solid ${C.line}` : "none" }}>{paid ? <CircleCheck size={20} color={C.green} /> : <CircleAlert size={20} color={C.muted} />}<div style={{ flex: 1 }}><div style={{ fontSize: 14 }}>{s.name}</div><div style={{ fontSize: 11, color: paid ? C.green : C.muted }}>{paid ? "Paid" : "Not paid yet"}</div></div>{paid ? <button onClick={() => undo(s)} disabled={busy === s.id} style={ghostBtnSm}>Undo</button> : <button onClick={() => mark(s)} disabled={busy === s.id} style={solidBtnSm}>{busy === s.id ? "…" : "Mark paid"}</button>}</div>;
+        {roster.map((s, i) => { const paid = paidSet.has(s.id); const docks = dockCount(s.id);
+          return <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderBottom: i < roster.length - 1 ? `0.5px solid ${C.line}` : "none" }}>
+            {paid ? <CircleCheck size={20} color={C.green} /> : <CircleAlert size={20} color={C.muted} />}
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 14 }}>{s.name}</div>
+              <div style={{ fontSize: 11, color: paid ? C.green : C.muted }}>{paid ? "Paid" : docks > 0 ? `Not paid · −${docks * LATE_FEE} late fees` : "Not paid yet"}</div>
+            </div>
+            {paid
+              ? <button onClick={() => undo(s)} disabled={busy === s.id} style={ghostBtnSm}>Undo</button>
+              : <div style={{ display: "flex", gap: 6 }}>
+                  <button onClick={() => dock(s)} disabled={busy === s.id} style={{ ...ghostBtnSm, color: C.red, border: `0.5px solid ${C.redBorder || "#EBC0CF"}` }} title="Dock late fee">{busy === s.id ? "…" : `−${LATE_FEE}`}</button>
+                  <button onClick={() => mark(s)} disabled={busy === s.id} style={solidBtnSm}>{busy === s.id ? "…" : "Mark paid"}</button>
+                </div>}
+          </div>;
         })}
         {roster.length === 0 && <Empty msg="No students in this group." />}
       </div>
