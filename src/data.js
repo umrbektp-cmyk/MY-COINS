@@ -104,8 +104,32 @@ async function sendTelegram(tgId, text) {
 }
 
 async function notifyCoin(tgId, name, amount, reason) {
-  const sign = amount >= 0 ? "➕" : "➖";
-  const text = `${sign} <b>${Math.abs(amount)}</b> coin${Math.abs(amount) > 1 ? "s" : ""}\n${reason || ""}`;
+  let text;
+  const r = (reason || "").toLowerCase();
+  if (amount >= 0) {
+    // Earning — celebrate
+    text =
+      `🎉 <b>+${amount}</b> coin${amount > 1 ? "s" : ""}!\n` +
+      `${reason || ""}\n\n` +
+      `Ajoyib! Shu zaylda davom eting. 💪\n` +
+      `Great job — keep it up!`;
+  } else {
+    const n = Math.abs(amount);
+    let nudgeUz, nudgeEn;
+    if (r.includes("pay") || r.includes("to‘lov") || r.includes("to'lov") || r.includes("tolov")) {
+      // Late payment
+      nudgeUz = "To‘lovni imkon qadar tezroq amalga oshiring — har kuni tangalar yechilishda davom etadi. 💳";
+      nudgeEn = "Please make your payment as soon as possible — coins keep being deducted each day until you pay.";
+    } else if (r.includes("absent") || r.includes("kel") || r.includes("attend") || r.includes("davomat")) {
+      // Absence
+      nudgeUz = "Darslarni qoldirmang! Muntazam qatnashing va tangalarni qaytadan yig‘ing. 📚";
+      nudgeEn = "Don't miss classes! Attend regularly and earn your coins back.";
+    } else {
+      nudgeUz = "Xafa bo‘lmang — tangalarni qaytadan yig‘ishingiz mumkin. Darslarga qatnashing va vazifalarni bajaring. 💪";
+      nudgeEn = "Don't worry — you can earn them back! Come to class and complete your tasks.";
+    }
+    text = `⚠️ <b>−${n}</b> coin${n > 1 ? "s" : ""}\n${reason || ""}\n\n${nudgeUz}\n${nudgeEn}`;
+  }
   return sendTelegram(tgId, text);
 }
 
