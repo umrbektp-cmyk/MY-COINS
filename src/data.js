@@ -285,7 +285,7 @@ export async function finishRoom(studentId, roomId, correctCount, totalQ) {
     .eq("student_id", studentId).eq("room_id", roomId).maybeSingle();
 
   const firstTime = !existing || !existing.completed;
-  const coinsToPay = firstTime ? correctCount : 0; // no coins on redo
+  const coinsToPay = firstTime ? Math.floor(correctCount / 2) : 0; // 0.5 coin/correct → whole coins; no coins on redo
 
   if (existing) {
     await supabase.from("mc_quiz_progress").update({
@@ -304,6 +304,22 @@ export async function finishRoom(studentId, roomId, correctCount, totalQ) {
 
   if (coinsToPay > 0) {
     await awardCoins([studentId], coinsToPay, "Quiz reward", `Room quiz · ${correctCount}/${totalQ}`, null);
+  }
+
+  // Congrats notification on first completion (best-effort, separate from silent quiz-reward)
+  if (firstTime) {
+    try {
+      const [{ data: st }, { data: rm }] = await Promise.all([
+        supabase.from("mc_students").select("tg_id").eq("id", studentId).maybeSingle(),
+        supabase.from("mc_quiz_rooms").select("title").eq("id", roomId).maybeSingle(),
+      ]);
+      if (st?.tg_id) {
+        const roomName = rm?.title || "the room";
+        sendTelegram(st.tg_id,
+          `🏆 <b>Tabriklaymiz!</b>\nSiz "<b>${roomName}</b>" xonasini tugatdingiz!\n${correctCount}/${totalQ} to‘g‘ri · +${coinsToPay} tanga 🪙\n\nDavom eting — keyingi xona sizni kutmoqda! 🚀\nGreat work — keep going to the next room!`
+        ).catch(() => {});
+      }
+    } catch (e) { /* ignore */ }
   }
   return { paid: coinsToPay, firstTime };
 }
