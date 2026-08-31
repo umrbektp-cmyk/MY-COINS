@@ -881,7 +881,7 @@ function AdminAward({ db, me, refresh }) {
   const roster = db.students.filter((s) => s.group_id === groupId);
   const selectedIds = Object.keys(sel).filter((k) => sel[k]);
   const finalReason = reason === "__custom" ? customReason : reason;
-  const signed = dock ? -Math.abs(amount) : Math.abs(amount);
+  const signed = dock ? -Math.abs(Number(amount) || 0) : Math.abs(Number(amount) || 0);
   const allOn = roster.length > 0 && roster.every((s) => sel[s.id]);
 
   const award = async () => {
@@ -918,12 +918,27 @@ function AdminAward({ db, me, refresh }) {
       {reason === "__custom" && <input placeholder="One-off reason" value={customReason} onChange={(e) => setCustomReason(e.target.value)} style={{ ...inputStyle, marginTop: 8 }} />}
       {!addingReason ? <button onClick={() => setAddingReason(true)} style={{ ...linkBtn, fontSize: 12, margin: "8px 0 14px" }}><Plus size={13} /> Add a saved reason</button>
         : <div style={{ display: "flex", gap: 8, margin: "8px 0 14px" }}><input placeholder="New saved reason" value={newReason} onChange={(e) => setNewReason(e.target.value)} style={{ ...inputStyle, flex: 1 }} /><button onClick={addR} style={solidBtnSm}>Save</button><button onClick={() => setAddingReason(false)} style={ghostBtnSm}><X size={16} /></button></div>}
-      <div style={{ display: "flex", gap: 10, marginBottom: 14 }}>
-        <div style={{ width: 120 }}><Label>Coins</Label><div style={{ display: "flex", alignItems: "center", gap: 6 }}><button onClick={() => setAmount((a) => Math.max(1, a - 1))} style={stepBtn}><Minus size={14} /></button><div style={{ flex: 1, textAlign: "center", fontSize: 16, fontWeight: 600 }}>{amount}</div><button onClick={() => setAmount((a) => a + 1)} style={stepBtn}><Plus size={14} /></button></div></div>
-        <div style={{ flex: 1 }}><Label>Note (optional)</Label><input placeholder="e.g. answered actively" value={note} onChange={(e) => setNote(e.target.value)} style={inputStyle} /></div>
+      <div style={{ marginBottom: 14 }}>
+        <Label>Coins</Label>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button onClick={() => setAmount((a) => Math.max(1, (Number(a) || 0) - 1))} style={stepBtn}><Minus size={14} /></button>
+          <input
+            type="text" inputMode="numeric" value={amount}
+            onChange={(e) => { const v = e.target.value.replace(/\D/g, ""); setAmount(v === "" ? "" : Math.min(9999, Number(v))); }}
+            onBlur={() => { if (!amount || Number(amount) < 1) setAmount(1); }}
+            style={{ ...inputStyle, width: 90, textAlign: "center", fontSize: 16, fontWeight: 600 }}
+          />
+          <button onClick={() => setAmount((a) => (Number(a) || 0) + 1)} style={stepBtn}><Plus size={14} /></button>
+          <div style={{ display: "flex", gap: 6, flex: 1, justifyContent: "flex-end" }}>
+            {[10, 50, 100, 200].map((v) => (
+              <button key={v} onClick={() => setAmount(v)} style={{ border: `0.5px solid ${Number(amount) === v ? C.accent : C.lineStrong}`, background: Number(amount) === v ? C.accentBg : C.card, color: Number(amount) === v ? C.accentInk : C.ink2, borderRadius: 8, padding: "6px 10px", fontSize: 13, fontWeight: 500, cursor: "pointer", fontFamily: "inherit" }}>{v}</button>
+            ))}
+          </div>
+        </div>
+        <div style={{ marginTop: 10 }}><Label>Note (optional)</Label><input placeholder="e.g. answered actively" value={note} onChange={(e) => setNote(e.target.value)} style={inputStyle} /></div>
       </div>
       <label onClick={() => setDock((d) => !d)} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, cursor: "pointer", fontSize: 13, color: dock ? C.redInk : C.ink2 }}>{dock ? <SquareCheck size={18} color={C.red} /> : <Square size={18} color={C.muted} />}Dock coins instead of giving (e.g. absent)</label>
-      <button disabled={!selectedIds.length || !finalReason || busy} onClick={award} style={{ ...solidBtn, background: dock ? C.red : C.ink, opacity: selectedIds.length && finalReason && !busy ? 1 : 0.4 }}>{busy ? "Saving…" : `${dock ? "Dock" : "Give"} ${amount} ${selectedIds.length ? `${dock ? "from" : "to"} ${selectedIds.length}` : ""}`}</button>
+      <button disabled={!selectedIds.length || !finalReason || !Number(amount) || busy} onClick={award} style={{ ...solidBtn, background: dock ? C.red : C.ink, opacity: selectedIds.length && finalReason && Number(amount) && !busy ? 1 : 0.4 }}>{busy ? "Saving…" : `${dock ? "Dock" : "Give"} ${amount || 0} ${selectedIds.length ? `${dock ? "from" : "to"} ${selectedIds.length}` : ""}`}</button>
       {toast && <Toast>{toast}</Toast>}
     </div>
   );
