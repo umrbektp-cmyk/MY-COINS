@@ -946,30 +946,48 @@ function AdminAward({ db, me, refresh }) {
 
 function AdminPayments({ db, me, refresh }) {
   const [groupId, setGroupId] = useState(db.groups[0]?.id || "");
+  const [cycle, setCycle] = useState(db.cycle);
   const [editFee, setEditFee] = useState(false);
   const [feeVal, setFeeVal] = useState(""); const [dueVal, setDueVal] = useState("");
   const [toast, setToast] = useState(""); const [busy, setBusy] = useState("");
   const group = db.groups.find((g) => g.id === groupId);
   const roster = db.students.filter((s) => s.group_id === groupId);
-  const paidSet = new Set(db.payments.filter((p) => p.cycle === db.cycle).map((p) => p.student_id));
+  const paidSet = new Set(db.payments.filter((p) => p.cycle === cycle).map((p) => p.student_id));
   const paidCount = roster.filter((s) => paidSet.has(s.id)).length;
+  const isCurrentCycle = cycle === db.cycle;
+
+  // recent cycles: current + previous 11 months
+  const cycleOpts = (() => {
+    const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const now = new Date();
+    const out = [];
+    for (let i = 0; i < 12; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      out.push(`${months[d.getMonth()]} ${d.getFullYear()}`);
+    }
+    return out;
+  })();
 
   const saveFee = async () => { await api.updateGroupFee(groupId, Number(feeVal) || 0, Number(dueVal) || 1); setEditFee(false); await refresh(); };
-  const mark = async (s) => { setBusy(s.id); await api.registerPayment(s, group, db.cycle, me?.id); setToast(`${s.name.split(" ")[0]} paid · +${group.payment_coin}`); setBusy(""); await refresh(); setTimeout(() => setToast(""), 2200); };
-  const undo = async (s) => { setBusy(s.id); await api.undoPayment(s.id, db.cycle); setBusy(""); await refresh(); };
-  const dock = async (s) => { setBusy(s.id); await api.awardCoins([s.id], -LATE_FEE, "Late payment", db.cycle, me?.id); setToast(`${s.name.split(" ")[0]} · −${LATE_FEE} late fee`); setBusy(""); await refresh(); setTimeout(() => setToast(""), 2200); };
+  const mark = async (s) => { setBusy(s.id); await api.registerPayment(s, group, cycle, me?.id); setToast(`${s.name.split(" ")[0]} paid · ${cycle} · +${group.payment_coin}`); setBusy(""); await refresh(); setTimeout(() => setToast(""), 2200); };
+  const undo = async (s) => { setBusy(s.id); await api.undoPayment(s.id, cycle); setBusy(""); await refresh(); };
+  const dock = async (s) => { setBusy(s.id); await api.awardCoins([s.id], -LATE_FEE, "Late payment", cycle, me?.id); setToast(`${s.name.split(" ")[0]} · −${LATE_FEE} late fee`); setBusy(""); await refresh(); setTimeout(() => setToast(""), 2200); };
 
   // how many times this student was already docked for late payment this cycle
-  const dockCount = (sid) => db.ledger.filter((l) => l.student_id === sid && l.reason === "Late payment" && l.note === db.cycle).length;
+  const dockCount = (sid) => db.ledger.filter((l) => l.student_id === sid && l.reason === "Late payment" && l.note === cycle).length;
   const today = new Date().getDate();
-  const overdue = group ? today > group.due_day : false;
+  const overdue = group && isCurrentCycle ? today > group.due_day : false;
 
   return (
     <div style={{ padding: 20 }}>
       <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 2 }}>Payments</div>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Cycle: {db.cycle} · registering a payment auto-gives the coin.</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Registering a payment auto-gives the coin.</div>
       <Label>Group</Label>
       <Select value={groupId} onChange={(v) => { setGroupId(v); setEditFee(false); }} opts={db.groups.map((g) => [g.id, `${g.name} · ${g.branch}`])} />
+      <div style={{ marginTop: 10 }}><Label>Paying for month</Label>
+        <Select value={cycle} onChange={setCycle} opts={cycleOpts.map((c) => [c, c === db.cycle ? `${c} (current)` : c])} />
+      </div>
+      {!isCurrentCycle && <div style={{ fontSize: 12, color: C.amberInk2, background: C.amberBg, border: `0.5px solid ${C.amber}`, padding: "8px 12px", borderRadius: 10, margin: "10px 0" }}>⚠️ Recording a <b>back-payment</b> for {cycle} — not the current month.</div>}
       {group && <div style={{ ...glassCard, padding: "14px 16px", margin: "12px 0" }}>
         {!editFee ? <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><div><div style={{ fontSize: 12, color: C.muted }}>Fee · due day</div><div style={{ fontSize: 15, fontWeight: 500 }}>{fmtSom(group.fee)} · <Calendar size={13} style={{ verticalAlign: -2 }} /> {ordinal(group.due_day)}</div></div><button onClick={() => { setFeeVal(String(group.fee)); setDueVal(String(group.due_day)); setEditFee(true); }} style={ghostBtnSm}><Pencil size={14} color={C.ink2} /></button></div>
           : <div><div style={{ display: "flex", gap: 8 }}><div style={{ flex: 2 }}><Label>Fee (so'm)</Label><input value={feeVal} onChange={(e) => setFeeVal(e.target.value.replace(/\D/g, ""))} style={inputStyle} /></div><div style={{ flex: 1 }}><Label>Due day</Label><input value={dueVal} onChange={(e) => setDueVal(e.target.value.replace(/\D/g, ""))} style={inputStyle} /></div></div><div style={{ display: "flex", gap: 8, marginTop: 10 }}><button onClick={saveFee} style={{ ...solidBtn, flex: 1 }}>Save</button><button onClick={() => setEditFee(false)} style={{ ...ghostBtn, flex: 1 }}>Cancel</button></div></div>}
