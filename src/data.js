@@ -65,21 +65,33 @@ export function subscribeToChanges(onChange) {
   return () => { clearTimeout(timer); supabase.removeChannel(channel); };
 }
 
-export const createGroup = (g) =>
-  supabase.from("mc_groups").insert({ name: g.name, branch: g.branch, fee: g.fee ?? 0, due_day: g.dueDay ?? 5, payment_coin: g.paymentCoin ?? 5 }).select().single();
+export async function createGroup(g) {
+  const res = await supabase.from("mc_groups").insert({ name: g.name, branch: g.branch, fee: g.fee ?? 0, due_day: g.dueDay ?? 5, payment_coin: g.paymentCoin ?? 5 }).select().single();
+  if (!res.error) ownerAlert(`🏫 New group created: <b>${g.name}</b>${g.branch ? ` · ${g.branch}` : ""}`).catch(() => {});
+  return res;
+}
 
 export const updateGroupFee = (id, fee, due_day) =>
   supabase.from("mc_groups").update({ fee, due_day }).eq("id", id);
 
-export const removeStudent = (id) => supabase.from("mc_students").delete().eq("id", id);
+export async function removeStudent(id) {
+  // fetch name before deleting for the alert
+  let nm = "A student";
+  try { const { data } = await supabase.from("mc_students").select("name").eq("id", id).maybeSingle(); if (data?.name) nm = data.name; } catch {}
+  const res = await supabase.from("mc_students").delete().eq("id", id);
+  if (!res.error) ownerAlert(`🗑 Student removed: <b>${nm}</b>`).catch(() => {});
+  return res;
+}
 
 export async function awardCoins(studentIds, amount, reason, note, awardedBy) {
   const rows = studentIds.map((sid) => ({ student_id: sid, amount, reason, note: note || null, awarded_by: awardedBy || null }));
   const { error } = await supabase.from("mc_ledger").insert(rows);
   if (error) throw error;
+  const names = [];
   for (const sid of studentIds) {
     const { data: s } = await supabase.from("mc_students").select("balance,month_coins,tg_id,name").eq("id", sid).single();
     if (!s) continue;
+    names.push(s.name);
     await supabase.from("mc_students").update({
       balance: s.balance + amount,
       month_coins: Math.max(0, s.month_coins + (amount > 0 ? amount : 0)),
@@ -87,6 +99,14 @@ export async function awardCoins(studentIds, amount, reason, note, awardedBy) {
     // Notify via Telegram — but stay silent for quiz/practice rewards
     const silent = reason === "Quiz reward" || reason === "Practice reward";
     if (!silent && s.tg_id) notifyCoin(s.tg_id, s.name, amount, reason).catch(() => {});
+  }
+  // Owner alert — only for manual admin awards/docks (not quiz/practice, not payment coins which alert separately)
+  const skipOwner = reason === "Quiz reward" || reason === "Practice reward" || reason === "Payment on time";
+  if (!skipOwner && awardedBy) {
+    const who = await actorName(awardedBy);
+    const sign = amount >= 0 ? "➕" : "➖";
+    const whoTo = names.length === 1 ? names[0] : `${names.length} students`;
+    ownerAlert(`${sign} <b>${Math.abs(amount)}</b> coins ${amount >= 0 ? "awarded to" : "docked from"} ${whoTo}\nReason: ${reason}\nBy: ${who}`).catch(() => {});
   }
 }
 
@@ -103,16 +123,40 @@ async function sendTelegram(tgId, text) {
   } catch (e) { return { ok: false, error: String(e) }; }
 }
 
+// ---- Owner activity alerts ----
+const OWNER_TG_ID = "960055324";
+// Resolve an actor's display name from mc_team by id (best-effort).
+async function actorName(byId) {
+  if (!byId) return "Someone";
+  try {
+    const { data } = await supabase.from("mc_team").select("name").eq("id", byId).maybeSingle();
+    return data?.name || "Staff";
+  } catch { return "Staff"; }
+}
+// Send the owner an activity alert. Never blocks the action.
+async function ownerAlert(text) {
+  return sendTelegram(OWNER_TG_ID, `🔔 <b>Faoliyat</b>\n${text}`).catch(() => {});
+}
+
 async function notifyCoin(tgId, name, amount, reason) {
   let text;
   const r = (reason || "").toLowerCase();
   if (amount >= 0) {
-    // Earning — celebrate
-    text =
-      `🎉 <b>+${amount}</b> coin${amount > 1 ? "s" : ""}!\n` +
-      `${reason || ""}\n\n` +
-      `Ajoyib! Shu zaylda davom eting. 💪\n` +
-      `Great job — keep it up!`;
+    if (r.includes("payment on time") || (r.includes("payment") && !r.includes("undone"))) {
+      // Payment confirmation
+      text =
+        `✅ <b>To‘lov qabul qilindi!</b>\n` +
+        `Bu oy uchun to‘lovingiz muvaffaqiyatli ro‘yxatga olindi. Rahmat! 🙏\n` +
+        `+${amount} tanga 🪙\n\n` +
+        `<i>Payment received — your payment for this month has been recorded. Thank you!</i>`;
+    } else {
+      // Earning — celebrate
+      text =
+        `🎉 <b>+${amount}</b> coin${amount > 1 ? "s" : ""}!\n` +
+        `${reason || ""}\n\n` +
+        `Ajoyib! Shu zaylda davom eting. 💪\n` +
+        `Great job — keep it up!`;
+    }
   } else {
     const n = Math.abs(amount);
     let nudgeUz, nudgeEn;
@@ -139,11 +183,13 @@ export async function registerPayment(student, group, cycle, by) {
   const { error } = await supabase.from("mc_payments").insert({ student_id: student.id, cycle, amount: group.fee, collected_by: by || null });
   if (error) throw error;
   await awardCoins([student.id], group.payment_coin, "Payment on time", cycle, by);
+  const who = await actorName(by);
+  ownerAlert(`💰 Payment recorded: <b>${student.name}</b> · ${group.name}\nAmount: ${group.fee}\nBy: ${who}`).catch(() => {});
 }
 
 export async function undoPayment(studentId, cycle) {
   // find the group to know how many coins the payment gave
-  const { data: s } = await supabase.from("mc_students").select("group_id").eq("id", studentId).single();
+  const { data: s } = await supabase.from("mc_students").select("group_id,name").eq("id", studentId).single();
   let coin = 0;
   if (s) {
     const { data: g } = await supabase.from("mc_groups").select("payment_coin").eq("id", s.group_id).single();
@@ -154,9 +200,13 @@ export async function undoPayment(studentId, cycle) {
   if (error) throw error;
   // reverse the coins it granted
   if (coin > 0) await awardCoins([studentId], -coin, "Payment undone", cycle, null);
+  ownerAlert(`↩️ <b>Payment UNDONE</b>: ${s?.name || "a student"} · ${cycle}\n(${coin} coins reversed)`).catch(() => {});
 }
 
 export async function saveAttendance(groupId, date, absentIds, by) {
+  const { data: g } = await supabase.from("mc_groups").select("name").eq("id", groupId).maybeSingle();
+  const who = await actorName(by);
+  ownerAlert(`📋 Attendance saved: <b>${g?.name || "group"}</b> · ${date}\nAbsent: ${absentIds.length}\nBy: ${who}`).catch(() => {});
   const { data: ex } = await supabase.from("mc_attendance").select("id").eq("group_id", groupId).eq("date", date).maybeSingle();
   if (ex) return supabase.from("mc_attendance").update({ absent_ids: absentIds, taken_by: by || null }).eq("id", ex.id);
   return supabase.from("mc_attendance").insert({ group_id: groupId, date, absent_ids: absentIds, taken_by: by || null });
@@ -168,12 +218,14 @@ export const applyToGroup = (name, phone, groupId, tgId) =>
 export async function approveApplication(ap) {
   const { error } = await supabase.from("mc_students").insert({ name: ap.name, phone: ap.phone, group_id: ap.group_id, tg_id: ap.tg_id });
   if (error) throw error;
+  const { data: g } = await supabase.from("mc_groups").select("name").eq("id", ap.group_id).maybeSingle();
+  const groupName = g?.name || "your group";
   // Notify the student they're in (best-effort)
   if (ap.tg_id) {
-    const { data: g } = await supabase.from("mc_groups").select("name").eq("id", ap.group_id).maybeSingle();
-    const groupName = g?.name || "your group";
     sendTelegram(ap.tg_id, `✅ <b>Tabriklaymiz!</b>\nSiz <b>${groupName}</b> guruhiga qabul qilindingiz. Xush kelibsiz! 🎉`).catch(() => {});
   }
+  // Owner alert — student added
+  ownerAlert(`➕ Student added: <b>${ap.name}</b> → ${groupName}`).catch(() => {});
   return supabase.from("mc_applications").delete().eq("id", ap.id);
 }
 export const rejectApplication = (id) => supabase.from("mc_applications").delete().eq("id", id);
