@@ -185,7 +185,7 @@ function StudentHome({ student, group, ledger, db, go }) {
       {/* frosted coin card */}
       <div style={{ background: C.glass, border: `0.5px solid ${C.glassLine}`, borderRadius: 20, padding: "18px 16px 16px", marginBottom: 12, marginTop: 8 }}>
         <Coin value={student.balance} />
-        <Pill bg={C.greenBg} ink={C.greenInk}>↑ {student.month_coins} earned this month</Pill>
+        <Pill bg={C.greenBg} ink={C.greenInk}>🏆 Rank #{rankOf(db, student)} in your group</Pill>
       </div>
 
       {/* earn coin hero bar — coming soon */}
@@ -273,25 +273,25 @@ function Leaderboard({ db, student }) {
 }
 
 function GroupBoard({ db, student, group }) {
-  const mates = db.students.filter((s) => s.group_id === student.group_id).sort((a, b) => b.month_coins - a.month_coins);
+  const mates = db.students.filter((s) => s.group_id === student.group_id).sort((a, b) => b.balance - a.balance);
   const top3 = mates.slice(0, 3), rest = mates.slice(3);
   const pod = (r) => r === 0 ? { bg: C.gold, ink: C.goldInk, sub: C.goldInk2, av: 52, rim: C.goldRim } : r === 1 ? { bg: C.coinFace, ink: C.coinInk, sub: C.coinInk2, av: 44, rim: C.coinRim } : { bg: "#E0C9A8", ink: C.goldInk, sub: C.goldInk2, av: 44, rim: "#EAD9BF" };
   return (
     <>
-      <div style={{ textAlign: "center", marginBottom: 6, fontSize: 12, color: C.muted }}>This month · {group?.name}</div>
+      <div style={{ textAlign: "center", marginBottom: 6, fontSize: 12, color: C.muted }}>{group?.name}</div>
       <div style={{ display: "flex", justifyContent: "center", alignItems: "flex-end", gap: 10, margin: "16px 0" }}>
         {[1, 0, 2].map((idx) => { const s = top3[idx]; if (!s) return null; const p = pod(idx); const me = s.id === student.id;
           return (
             <div key={s.id} style={{ textAlign: "center" }}>
               <div style={{ width: p.av, height: p.av, borderRadius: "50%", background: me ? C.accentBg : p.bg, color: me ? C.accentInk : p.ink, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 600, margin: "0 auto", border: `2px solid ${p.rim}`, fontSize: p.av > 48 ? 15 : 13 }}>{initials(s.name)}</div>
               <div style={{ fontSize: 12, marginTop: 4, fontWeight: me ? 600 : 400 }}>{me ? "You" : s.name.split(" ")[0]}</div>
-              <div style={{ background: p.bg, borderRadius: "8px 8px 0 0", padding: idx === 0 ? "12px 6px" : "8px 6px", marginTop: 4, width: 60 }}><div style={{ fontSize: 15, fontWeight: 600, color: p.ink }}>{s.month_coins}</div><div style={{ fontSize: 11, color: p.sub }}>#{idx + 1}</div></div>
+              <div style={{ background: p.bg, borderRadius: "8px 8px 0 0", padding: idx === 0 ? "12px 6px" : "8px 6px", marginTop: 4, width: 60 }}><div style={{ fontSize: 15, fontWeight: 600, color: p.ink }}>{s.balance}</div><div style={{ fontSize: 11, color: p.sub }}>#{idx + 1}</div></div>
             </div>);
         })}
       </div>
       <div style={{ ...glassCard, overflow: "hidden" }}>
         {rest.map((s, i) => { const me = s.id === student.id;
-          return <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderBottom: i < rest.length - 1 ? `0.5px solid ${C.line}` : "none", background: me ? C.accentBg : "transparent" }}><span style={{ width: 20, color: C.muted, fontSize: 13 }}>{i + 4}</span><div style={{ width: 30, height: 30, borderRadius: "50%", background: "#E4E6E9", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: C.ink2 }}>{initials(s.name)}</div><span style={{ flex: 1, fontSize: 14, fontWeight: me ? 600 : 400 }}>{me ? "You" : s.name.split(" ")[0]}</span><span style={{ fontWeight: 500, fontSize: 14 }}>{s.month_coins}</span></div>;
+          return <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 14px", borderBottom: i < rest.length - 1 ? `0.5px solid ${C.line}` : "none", background: me ? C.accentBg : "transparent" }}><span style={{ width: 20, color: C.muted, fontSize: 13 }}>{i + 4}</span><div style={{ width: 30, height: 30, borderRadius: "50%", background: "#E4E6E9", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: C.ink2 }}>{initials(s.name)}</div><span style={{ flex: 1, fontSize: 14, fontWeight: me ? 600 : 400 }}>{me ? "You" : s.name.split(" ")[0]}</span><span style={{ fontWeight: 500, fontSize: 14 }}>{s.balance}</span></div>;
         })}
         {mates.length === 0 && <Empty msg="No students in this group yet." />}
       </div>
@@ -1569,7 +1569,7 @@ function Center({ children }) { return <div style={{ minHeight: "100vh", display
 function Spin() { return <style>{`.spin{animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}`}</style>; }
 
 // helpers
-const rankOf = (db, s) => db.students.filter((x) => x.group_id === s.group_id).sort((a, b) => b.month_coins - a.month_coins).findIndex((x) => x.id === s.id) + 1;
+const rankOf = (db, s) => db.students.filter((x) => x.group_id === s.group_id).sort((a, b) => b.balance - a.balance).findIndex((x) => x.id === s.id) + 1;
 const initials = (n) => (n || "").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const roleLabel = (r) => ({ owner: "Admin", admin: "Admin", teacher: "Teacher" }[r] || "Admin");
 const fmtSom = (n) => (n || 0).toLocaleString("en-US").replace(/,/g, " ") + " so'm";
