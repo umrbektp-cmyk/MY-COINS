@@ -94,7 +94,6 @@ export async function awardCoins(studentIds, amount, reason, note, awardedBy) {
     names.push(s.name);
     await supabase.from("mc_students").update({
       balance: s.balance + amount,
-      month_coins: Math.max(0, s.month_coins + (amount > 0 ? amount : 0)),
     }).eq("id", sid);
     // Notify via Telegram — but stay silent for quiz/practice rewards
     const silent = reason === "Quiz reward" || reason === "Practice reward";
