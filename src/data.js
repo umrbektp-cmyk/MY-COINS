@@ -83,6 +83,20 @@ export async function removeStudent(id) {
   return res;
 }
 
+// Move a student to another group — coins/balance and all history untouched.
+export async function transferStudent(studentId, newGroupId) {
+  const { data: s } = await supabase.from("mc_students").select("name,group_id").eq("id", studentId).maybeSingle();
+  const res = await supabase.from("mc_students").update({ group_id: newGroupId }).eq("id", studentId);
+  if (!res.error) {
+    const [{ data: fromG }, { data: toG }] = await Promise.all([
+      supabase.from("mc_groups").select("name").eq("id", s?.group_id).maybeSingle(),
+      supabase.from("mc_groups").select("name").eq("id", newGroupId).maybeSingle(),
+    ]);
+    ownerAlert(`🔄 Student transferred: <b>${s?.name || "student"}</b>\n${fromG?.name || "?"} → ${toG?.name || "?"}`).catch(() => {});
+  }
+  return res;
+}
+
 export async function awardCoins(studentIds, amount, reason, note, awardedBy) {
   const rows = studentIds.map((sid) => ({ student_id: sid, amount, reason, note: note || null, awarded_by: awardedBy || null }));
   const { error } = await supabase.from("mc_ledger").insert(rows);
@@ -181,9 +195,22 @@ export const addReason = (label) => supabase.from("mc_reasons").insert({ label }
 export async function registerPayment(student, group, cycle, by) {
   const { error } = await supabase.from("mc_payments").insert({ student_id: student.id, cycle, amount: group.fee, collected_by: by || null });
   if (error) throw error;
-  await awardCoins([student.id], group.payment_coin, "Payment on time", cycle, by);
+  // Reward only if recorded on or before the 15th of the month (today's date)
+  const onTime = new Date().getDate() <= 15;
+  const coins = onTime ? group.payment_coin : 0;
+  if (coins > 0) {
+    await awardCoins([student.id], coins, "Payment on time", cycle, by);
+  } else {
+    // Late: no coins, but still send a payment confirmation (no coin line)
+    const { data: s } = await supabase.from("mc_students").select("tg_id").eq("id", student.id).maybeSingle();
+    if (s?.tg_id) {
+      sendTelegram(s.tg_id,
+        `✅ <b>To‘lov qabul qilindi!</b>\nBu oy uchun to‘lovingiz ro‘yxatga olindi. Rahmat! 🙏\n\n<i>Payment received — recorded successfully. Thank you!</i>`
+      ).catch(() => {});
+    }
+  }
   const who = await actorName(by);
-  ownerAlert(`💰 Payment recorded: <b>${student.name}</b> · ${group.name}\nAmount: ${group.fee}\nBy: ${who}`).catch(() => {});
+  ownerAlert(`💰 Payment recorded: <b>${student.name}</b> · ${group.name}\nAmount: ${group.fee}${onTime ? "" : " · (late, no coins)"}\nBy: ${who}`).catch(() => {});
 }
 
 export async function undoPayment(studentId, cycle) {
