@@ -1073,10 +1073,13 @@ function AdminGroups({ db, refresh }) {
   const [adding, setAdding] = useState(false);
   const [gName, setGName] = useState(""); const [gBranch, setGBranch] = useState("Yangiariq");
   const [open, setOpen] = useState(null);
+  const [transferring, setTransferring] = useState(null); // student id being moved
+  const [busy, setBusy] = useState(false);
   const totalStudents = db.students.length;
   const byBranch = {}; db.students.forEach((s) => { const b = db.groups.find((g) => g.id === s.group_id)?.branch || "—"; byBranch[b] = (byBranch[b] || 0) + 1; });
   const create = async () => { if (!gName.trim()) return; await api.createGroup({ name: gName.trim(), branch: gBranch }); setGName(""); setAdding(false); await refresh(); };
   const rm = async (sid) => { await api.removeStudent(sid); await refresh(); };
+  const doTransfer = async (sid, newGid) => { setBusy(true); await api.transferStudent(sid, newGid); setBusy(false); setTransferring(null); await refresh(); };
   return (
     <div style={{ padding: 20 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}><div style={{ fontSize: 16, fontWeight: 500 }}>Groups</div><button onClick={() => setAdding((a) => !a)} style={solidBtnSm}><Plus size={15} /> New group</button></div>
@@ -1087,7 +1090,20 @@ function AdminGroups({ db, refresh }) {
       {adding && <div style={{ ...glassCard, padding: 14, marginBottom: 12 }}><input placeholder="Group name" value={gName} onChange={(e) => setGName(e.target.value)} style={inputStyle} /><div style={{ margin: "8px 0" }}><Select value={gBranch} onChange={setGBranch} opts={[["Yangiariq", "Yangiariq"], ["Chiqirchi", "Chiqirchi"]]} /></div><button onClick={create} style={solidBtn}>Create group</button></div>}
       {db.groups.map((g) => { const roster = db.students.filter((s) => s.group_id === g.id); const isOpen = open === g.id;
         return <div key={g.id} style={{ ...glassCard, marginBottom: 10, overflow: "hidden" }}><div onClick={() => setOpen(isOpen ? null : g.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 16px", cursor: "pointer" }}><div><div style={{ fontSize: 15, fontWeight: 500 }}>{g.name}</div><div style={{ fontSize: 12, color: C.muted }}>{g.branch} · {roster.length} students</div></div><ChevronDown size={18} color={C.muted} style={{ transform: isOpen ? "rotate(180deg)" : "none" }} /></div>
-          {isOpen && <div style={{ borderTop: `0.5px solid ${C.line}` }}>{roster.map((s) => <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px", borderBottom: `0.5px solid ${C.line}` }}><div style={{ width: 28, height: 28, borderRadius: "50%", background: "#E4E6E9", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.ink2 }}>{initials(s.name)}</div><span style={{ flex: 1, fontSize: 14 }}>{s.name}</span><span style={{ fontSize: 12, color: C.muted, marginRight: 4 }}>{s.balance}</span><button onClick={() => rm(s.id)} style={ghostBtnSm}><X size={15} color={C.red} /></button></div>)}{roster.length === 0 && <Empty msg="No students yet." />}</div>}
+          {isOpen && <div style={{ borderTop: `0.5px solid ${C.line}` }}>{roster.map((s) => <div key={s.id} style={{ borderBottom: `0.5px solid ${C.line}` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px" }}><div style={{ width: 28, height: 28, borderRadius: "50%", background: "#E4E6E9", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.ink2 }}>{initials(s.name)}</div><span style={{ flex: 1, fontSize: 14 }}>{s.name}</span><span style={{ fontSize: 12, color: C.muted, marginRight: 4 }}>{s.balance}</span>
+              <button onClick={() => setTransferring(transferring === s.id ? null : s.id)} style={ghostBtnSm} title="Transfer to another group"><ArrowRight size={15} color={C.accentInk} /></button>
+              <button onClick={() => rm(s.id)} style={ghostBtnSm}><X size={15} color={C.red} /></button></div>
+            {transferring === s.id && <div style={{ padding: "0 16px 12px 54px" }}>
+              <div style={{ fontSize: 12, color: C.muted, marginBottom: 6 }}>Move {s.name.split(" ")[0]} to:</div>
+              <div style={{ ...glassCard, overflow: "hidden" }}>{db.groups.filter((tg) => tg.id !== g.id).map((tg, ti, arr) => (
+                <div key={tg.id} onClick={() => !busy && doTransfer(s.id, tg.id)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderBottom: ti < arr.length - 1 ? `0.5px solid ${C.line}` : "none", cursor: "pointer" }}>
+                  <Users size={15} color={C.accentInk} /><span style={{ fontSize: 13, flex: 1 }}>{tg.name}</span><span style={{ fontSize: 11, color: C.muted }}>{tg.branch}</span>
+                </div>
+              ))}{db.groups.length < 2 && <Empty msg="No other group to move to." />}</div>
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 6 }}>Coins & history stay the same.</div>
+            </div>}
+          </div>)}{roster.length === 0 && <Empty msg="No students yet." />}</div>}
         </div>;
       })}
     </div>
