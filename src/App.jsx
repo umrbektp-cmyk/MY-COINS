@@ -4,11 +4,12 @@ import {
   ChevronLeft, ChevronDown, Plus, Users, Square, SquareCheck, Minus, ArrowRight,
   Clock, ShieldCheck, Wallet, CircleCheck, CircleAlert, Send, Calendar, Pencil,
   BarChart3, TrendingUp, Building, ClipboardCheck, CalendarCheck, Loader, Map as MapIcon,
-  Trash2, Upload, BookOpen, Gift, Heart, MessageCircle, ChevronRight,
+  Trash2, Upload, BookOpen, Gift, Heart, MessageCircle, ChevronRight, Eye,
 } from "lucide-react";
 import * as api from "./data.js";
 
 const LATE_FEE = 30; // coins docked per "Dock late fee" tap
+const VOCAB_GROUP_ID = "7609e11a-e97f-4dec-aad9-b038f6ae5624"; // September Beginner — vocab test lock
 const C = {
   bg: "#F6F5F1", card: "#FFFFFF", ink: "#2C2C2A", ink2: "#5F656D", muted: "#8A9098",
   line: "#ECEAE4", lineStrong: "#DCD9D1", coinFace: "#DDE0E4", coinRim: "#F0F2F4",
@@ -36,6 +37,7 @@ export default function App() {
   const [err, setErr] = useState(null);
   const [identity, setIdentity] = useState(null);
   const [viewAs, setViewAs] = useState(null); // manual role switch for testing
+  const [viewAsStudent, setViewAsStudent] = useState(null); // {id, name} — admin viewing a student's screen (read-only)
 
   const refresh = useCallback(async () => {
     try {
@@ -65,13 +67,22 @@ export default function App() {
 
   const role = viewAs || identity.role;
   const isStaff = role === "owner" || role === "admin" || role === "teacher";
+  api.setReadOnly(!!viewAsStudent); // block all student writes while viewing as a student
 
   return (
     <div style={{ minHeight: "100vh", padding: "12px 0" }}>
       <Spin />
       <div style={{ maxWidth: 440, margin: "0 auto", padding: "0 12px" }}>
+        {/* admin viewing a specific student's screen (read-only) */}
+        {viewAsStudent && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, background: C.amberBg, border: `1px solid ${C.amber}`, padding: "10px 14px", borderRadius: 12, marginBottom: 12 }}>
+            <Square size={18} color={C.amberInk2} />
+            <div style={{ flex: 1, fontSize: 13, color: C.amberInk2 }}>Viewing as <b>{viewAsStudent.name}</b> · read-only</div>
+            <button onClick={() => setViewAsStudent(null)} style={{ ...ghostBtnSm, background: C.card }}>Exit</button>
+          </div>
+        )}
         {/* dev role switcher — visible only to staff, lets you preview student view */}
-        {(identity.role !== "guest") && (
+        {(identity.role !== "guest" && !viewAsStudent) && (
           <div style={{ display: "flex", gap: 6, background: "#E1DFD8", padding: 4, borderRadius: 12, marginBottom: 12 }}>
             {[["staff", "Admin view"], ["student", "Student view"]].map(([k, label]) => {
               const active = (k === "staff" && isStaff) || (k === "student" && role === "student");
@@ -86,11 +97,13 @@ export default function App() {
           <Orb color={C.orbTeal} size={150} top={60} right={-50} opacity={0.28} />
           <Orb color={C.orbAmber} size={150} bottom={120} left={-40} opacity={0.24} />
           <div style={{ position: "relative" }}>
-            {role === "student"
-              ? <StudentApp db={db} identity={identity} refresh={refresh} />
-              : isStaff
-                ? <AdminApp db={db} identity={identity} refresh={refresh} />
-                : <GuestApp db={db} refresh={refresh} />}
+            {viewAsStudent
+              ? <StudentApp db={db} identity={{ role: "student", student: { id: viewAsStudent.id } }} refresh={refresh} viewOnly />
+              : role === "student"
+                ? <StudentApp db={db} identity={identity} refresh={refresh} />
+                : isStaff
+                  ? <AdminApp db={db} identity={identity} refresh={refresh} setViewAsStudent={setViewAsStudent} />
+                  : <GuestApp db={db} refresh={refresh} />}
           </div>
         </div>
         <p style={{ textAlign: "center", fontSize: 11, color: "#9A968C", marginTop: 12 }}>Premier · My Coins</p>
@@ -146,10 +159,12 @@ function GuestApp({ db, refresh }) {
 }
 
 // ---------------- STUDENT ----------------
-function StudentApp({ db, identity, refresh }) {
+function StudentApp({ db, identity, refresh, viewOnly = false }) {
   const [tab, setTab] = useState("home");
   const student = db.students.find((s) => s.id === identity.student?.id) || db.students[0];
   if (!student) return <Empty msg="No student record yet." />;
+  // In view-only mode, swallow refresh so admin actions never write as the student
+  const safeRefresh = viewOnly ? (async () => {}) : refresh;
   const group = db.groups.find((g) => g.id === student.group_id);
   const ledger = db.ledger.filter((l) => l.student_id === student.id);
 
@@ -162,6 +177,7 @@ function StudentApp({ db, identity, refresh }) {
         {tab === "practice" && <Practice student={student} refresh={refresh} />}
         {tab === "auction" && <AuctionView student={student} refresh={refresh} />}
         {tab === "earn-info" && <HowToEarn db={db} back={() => setTab("home")} />}
+        {tab === "vocab" && <VocabSection student={student} back={() => setTab("home")} />}
         {tab === "history" && <CoinHistory student={student} ledger={ledger} back={() => setTab("home")} />}
         {tab === "attend" && <StudentAttendance student={student} db={db} back={() => setTab("home")} />}
       </div>
@@ -239,6 +255,7 @@ function StudentHome({ student, group, ledger, db, go }) {
       </div>
       <div style={{ display: "flex", gap: 10, marginBottom: 8 }}>
         <MiniTile icon={Gift} label="How to earn coins" tint={C.greenBg} tintInk={C.greenInk} onClick={() => go("earn-info")} />
+        {student.group_id === VOCAB_GROUP_ID && <MiniTile icon={BookOpen} label="Vocabulary" tint={C.accentBg} tintInk={C.accentInk} onClick={() => go("vocab")} />}
       </div>
     </div>
   );
@@ -824,7 +841,7 @@ function StudentAttendance({ student, db, back }) {
 }
 
 // ---------------- ADMIN ----------------
-function AdminApp({ db, identity, refresh }) {
+function AdminApp({ db, identity, refresh, setViewAsStudent }) {
   const [tab, setTab] = useState("aAward");
   const me = identity.member;
   const pending = db.applications.length;
@@ -849,7 +866,7 @@ function AdminApp({ db, identity, refresh }) {
         {tab === "aAward" && <AdminAward db={db} me={me} refresh={refresh} />}
         {tab === "aPay" && <AdminPayments db={db} me={me} refresh={refresh} />}
         {tab === "aIncome" && <AdminIncome db={db} />}
-        {tab === "aGroups" && <AdminGroups db={db} refresh={refresh} />}
+        {tab === "aGroups" && <AdminGroups db={db} refresh={refresh} setViewAsStudent={setViewAsStudent} />}
         {tab === "aRequests" && <AdminRequests db={db} refresh={refresh} />}
         {tab === "aPeople" && <AdminPeople db={db} refresh={refresh} />}
         {tab === "aAttend" && <AdminAttendance db={db} me={me} refresh={refresh} />}
@@ -1069,7 +1086,7 @@ function PaymentHistory({ db }) {
   );
 }
 
-function AdminGroups({ db, refresh }) {
+function AdminGroups({ db, refresh, setViewAsStudent }) {
   const [adding, setAdding] = useState(false);
   const [gName, setGName] = useState(""); const [gBranch, setGBranch] = useState("Yangiariq");
   const [open, setOpen] = useState(null);
@@ -1092,6 +1109,7 @@ function AdminGroups({ db, refresh }) {
         return <div key={g.id} style={{ ...glassCard, marginBottom: 10, overflow: "hidden" }}><div onClick={() => setOpen(isOpen ? null : g.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 16px", cursor: "pointer" }}><div><div style={{ fontSize: 15, fontWeight: 500 }}>{g.name}</div><div style={{ fontSize: 12, color: C.muted }}>{g.branch} · {roster.length} students</div></div><ChevronDown size={18} color={C.muted} style={{ transform: isOpen ? "rotate(180deg)" : "none" }} /></div>
           {isOpen && <div style={{ borderTop: `0.5px solid ${C.line}` }}>{roster.map((s) => <div key={s.id} style={{ borderBottom: `0.5px solid ${C.line}` }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px" }}><div style={{ width: 28, height: 28, borderRadius: "50%", background: "#E4E6E9", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.ink2 }}>{initials(s.name)}</div><span style={{ flex: 1, fontSize: 14 }}>{s.name}</span><span style={{ fontSize: 12, color: C.muted, marginRight: 4 }}>{s.balance}</span>
+              {setViewAsStudent && <button onClick={() => setViewAsStudent({ id: s.id, name: s.name })} style={ghostBtnSm} title="View as this student"><Eye size={15} color={C.ink2} /></button>}
               <button onClick={() => setTransferring(transferring === s.id ? null : s.id)} style={ghostBtnSm} title="Transfer to another group"><ArrowRight size={15} color={C.accentInk} /></button>
               <button onClick={() => rm(s.id)} style={ghostBtnSm}><X size={15} color={C.red} /></button></div>
             {transferring === s.id && <div style={{ padding: "0 16px 12px 54px" }}>
@@ -1566,6 +1584,227 @@ function AdminBroadcast() {
       )}
     </div>
   );
+}
+
+// ================= VOCABULARY =================
+function VocabSection({ student, back }) {
+  const [data, setData] = useState(null);
+  const [openUnit, setOpenUnit] = useState(null);
+
+  const load = async () => { const d = await api.loadVocab(student.id, student.group_id); setData(d); return d; };
+  useEffect(() => { load(); }, [student.id]);
+
+  if (!data) return <div style={{ padding: 20 }}><Empty msg="Loading…" /></div>;
+  if (!data.book) return <div style={{ padding: 20 }}><button onClick={back} style={linkBtn}><ChevronLeft size={16} /> Back</button><Empty msg="No vocabulary book for your group yet." /></div>;
+
+  if (openUnit) {
+    const unit = data.units.find((u) => u.id === openUnit);
+    const words = data.words.filter((w) => w.unit_id === openUnit).sort((a, b) => a.sort_order - b.sort_order);
+    return <VocabUnit student={student} unit={unit} words={words} progress={data.progress.find((p) => p.unit_id === openUnit)} reload={load} back={() => { setOpenUnit(null); load(); }} />;
+  }
+
+  const units = data.units.slice().sort((a, b) => a.sort_order - b.sort_order);
+  const prog = (uid) => data.progress.find((p) => p.unit_id === uid);
+  const wordCount = (uid) => data.words.filter((w) => w.unit_id === uid).length;
+
+  return (
+    <div style={{ padding: 20 }}>
+      <button onClick={back} style={{ ...linkBtn, marginBottom: 14 }}><ChevronLeft size={16} /> Back</button>
+      <div style={{ fontSize: 18, fontWeight: 500 }}>{data.book.title}</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>Learn words unit by unit · 3 steps each</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {units.map((u) => { const p = prog(u.id); const done = p?.met && p?.known && p?.used;
+          return (
+            <div key={u.id} onClick={() => setOpenUnit(u.id)} style={{ ...glassCard, padding: 14, display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
+              <div style={{ width: 40, height: 40, borderRadius: 12, background: done ? C.greenBg : C.accentBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                {done ? <CircleCheck size={22} color={C.green} /> : <BookOpen size={20} color={C.accentInk} />}
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 14, fontWeight: 500 }}>Unit {u.number} · {u.title}</div>
+                <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>
+                  {wordCount(u.id)} words · {p ? [p.met && "Meet", p.known && "Know", p.used && "Use"].filter(Boolean).join(" · ") || "not started" : "not started"}
+                </div>
+              </div>
+              <ChevronRight size={20} color={C.muted} />
+            </div>
+          );
+        })}
+        {units.length === 0 && <Empty msg="No units yet." />}
+      </div>
+    </div>
+  );
+}
+
+function VocabUnit({ student, unit, words, progress, reload, back }) {
+  const [stage, setStage] = useState("menu"); // menu | meet | know | use
+
+  if (stage === "meet") return <VocabMeet student={student} unit={unit} words={words} reload={reload} back={() => setStage("menu")} />;
+  if (stage === "know") return <VocabKnow student={student} unit={unit} words={words} reload={reload} back={() => setStage("menu")} />;
+  if (stage === "use") return <VocabUse student={student} unit={unit} words={words} reload={reload} back={() => setStage("menu")} />;
+
+  const steps = [
+    { key: "meet", label: "1 · Meet", desc: "See the words — flashcards", icon: Square, done: progress?.met, tint: C.accentBg, ink: C.accentInk },
+    { key: "know", label: "2 · Know", desc: "Test your memory — quiz", icon: Target, done: progress?.known, tint: C.greenBg, ink: C.greenInk },
+    { key: "use", label: "3 · Use", desc: "Write your own sentences", icon: Pencil, done: progress?.used, tint: C.amberBg, ink: C.amberInk2 },
+  ];
+  return (
+    <div style={{ padding: 20 }}>
+      <button onClick={back} style={{ ...linkBtn, marginBottom: 14 }}><ChevronLeft size={16} /> Units</button>
+      <div style={{ fontSize: 18, fontWeight: 500 }}>Unit {unit.number} · {unit.title}</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>{words.length} words · do the 3 steps in order</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {steps.map((s) => { const I = s.icon;
+          return (
+            <div key={s.key} onClick={() => setStage(s.key)} style={{ ...glassCard, padding: 15, display: "flex", alignItems: "center", gap: 13, cursor: "pointer", background: s.tint }}>
+              <I size={24} color={s.ink} />
+              <div style={{ flex: 1 }}><div style={{ fontSize: 15, fontWeight: 500, color: s.ink }}>{s.label}</div><div style={{ fontSize: 12, color: s.ink, opacity: 0.8 }}>{s.desc}</div></div>
+              {s.done ? <CircleCheck size={20} color={s.ink} /> : <ChevronRight size={20} color={s.ink} />}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// Stage 1 — flashcards
+function VocabMeet({ student, unit, words, reload, back }) {
+  const [i, setI] = useState(0);
+  const [flipped, setFlipped] = useState(false);
+  const w = words[i];
+  const last = i === words.length - 1;
+  if (!w) return <div style={{ padding: 20 }}><button onClick={back} style={linkBtn}><ChevronLeft size={16} /> Back</button><Empty msg="No words." /></div>;
+
+  const next = async () => { if (last) { await api.markVocabMet(student.id, unit.id); await reload(); back(); } else { setI(i + 1); setFlipped(false); } };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
+        <button onClick={back} style={linkBtn}><X size={18} /></button>
+        <div style={{ flex: 1, height: 6, background: C.line, borderRadius: 6, overflow: "hidden" }}><div style={{ width: `${((i + 1) / words.length) * 100}%`, height: "100%", background: C.accent }} /></div>
+        <span style={{ fontSize: 12, color: C.muted }}>{i + 1}/{words.length}</span>
+      </div>
+      <div onClick={() => setFlipped(!flipped)} style={{ ...glassCard, padding: "32px 20px", textAlign: "center", cursor: "pointer", minHeight: 180, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+        <div style={{ fontSize: 24, fontWeight: 500, marginBottom: 6 }}>{w.word}</div>
+        {!flipped ? <div style={{ fontSize: 12, color: C.muted }}>tap to see meaning</div>
+          : <div style={{ borderTop: `0.5px solid ${C.line}`, paddingTop: 14, marginTop: 8 }}>
+              {w.translation && <div style={{ fontSize: 16, color: C.accentInk, marginBottom: 8 }}>{w.translation}</div>}
+              {w.example && <div style={{ fontSize: 14, color: C.ink2, fontStyle: "italic" }}>"{w.example}"</div>}
+            </div>}
+      </div>
+      <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+        {i > 0 && <button onClick={() => { setI(i - 1); setFlipped(false); }} style={{ ...ghostBtn, flex: 1 }}>Previous</button>}
+        <button onClick={next} style={{ ...solidBtn, flex: 1 }}>{last ? "Finish" : "Next"} <ArrowRight size={16} /></button>
+      </div>
+    </div>
+  );
+}
+
+// Stage 2 — recall quiz (pick the meaning)
+function VocabKnow({ student, unit, words, reload, back }) {
+  const pool = words.filter((w) => w.translation);
+  const [qs] = useState(() => shuffleArr(pool).slice(0, Math.min(10, pool.length)));
+  const [i, setI] = useState(0);
+  const [picked, setPicked] = useState(null);
+  const [score, setScore] = useState(0);
+  const [done, setDone] = useState(false);
+
+  if (qs.length === 0) return <div style={{ padding: 20 }}><button onClick={back} style={linkBtn}><ChevronLeft size={16} /> Back</button><Empty msg="Not enough words to quiz." /></div>;
+
+  const q = qs[i];
+  const opts = useMemoOpts(q, pool);
+  const last = i === qs.length - 1;
+
+  const choose = (opt) => {
+    if (picked) return;
+    setPicked(opt);
+    if (opt === q.translation) setScore((s) => s + 1);
+  };
+  const next = async () => {
+    if (last) { await api.finishVocabKnow(student.id, unit.id, score + (picked === q.translation ? 0 : 0), qs.length); await reload(); setDone(true); }
+    else { setI(i + 1); setPicked(null); }
+  };
+
+  if (done) return (
+    <div style={{ padding: 20, textAlign: "center" }}>
+      <div style={{ width: 70, height: 70, borderRadius: "50%", background: C.greenBg, display: "flex", alignItems: "center", justifyContent: "center", margin: "16px auto" }}><Target size={32} color={C.green} /></div>
+      <div style={{ fontSize: 20, fontWeight: 500 }}>{score}/{qs.length}</div>
+      <div style={{ fontSize: 13, color: C.muted, marginTop: 4 }}>Nice work! Now try step 3 — Use.</div>
+      <button onClick={back} style={{ ...solidBtn, marginTop: 16 }}>Done</button>
+    </div>
+  );
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
+        <button onClick={back} style={linkBtn}><X size={18} /></button>
+        <div style={{ flex: 1, height: 6, background: C.line, borderRadius: 6, overflow: "hidden" }}><div style={{ width: `${((i + 1) / qs.length) * 100}%`, height: "100%", background: C.green }} /></div>
+        <span style={{ fontSize: 12, color: C.muted }}>{i + 1}/{qs.length}</span>
+      </div>
+      <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 16 }}>What does <span style={{ color: C.green }}>{q.word}</span> mean?</div>
+      {opts.map((opt, k) => {
+        const isPicked = picked === opt;
+        const isRight = opt === q.translation;
+        let bg = C.card, border = C.lineStrong, color = C.ink;
+        if (picked) { if (isRight) { bg = C.greenBg; border = C.green; color = C.greenInk; } else if (isPicked) { bg = C.redBg; border = C.red; color = C.redInk; } }
+        return <div key={k} onClick={() => choose(opt)} style={{ padding: "13px 14px", borderRadius: 12, border: `1.5px solid ${border}`, background: bg, color, marginBottom: 10, cursor: picked ? "default" : "pointer", fontSize: 15 }}>{opt}</div>;
+      })}
+      {picked && <button onClick={next} style={{ ...solidBtn, background: C.green, marginTop: 6 }}>{last ? "Finish" : "Next"} <ArrowRight size={16} /></button>}
+    </div>
+  );
+}
+
+// Stage 3 — write sentences
+function VocabUse({ student, unit, words, reload, back }) {
+  const [i, setI] = useState(0);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [doneAll, setDoneAll] = useState(false);
+  const w = words[i];
+  const last = i === words.length - 1;
+  if (!w) return <div style={{ padding: 20 }}><button onClick={back} style={linkBtn}><ChevronLeft size={16} /> Back</button><Empty msg="No words." /></div>;
+
+  const submit = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    await api.submitVocabSentence(student.id, w.id, text.trim(), unit.id, last);
+    setBusy(false); setText("");
+    if (last) { await reload(); setDoneAll(true); } else setI(i + 1);
+  };
+
+  if (doneAll) return (
+    <div style={{ padding: 20, textAlign: "center" }}>
+      <div style={{ width: 70, height: 70, borderRadius: "50%", background: C.amberBg, display: "flex", alignItems: "center", justifyContent: "center", margin: "16px auto" }}><Trophy size={32} color={C.amberInk2} /></div>
+      <div style={{ fontSize: 18, fontWeight: 500 }}>Unit complete!</div>
+      <div style={{ fontSize: 13, color: C.muted, marginTop: 4 }}>You finished all 3 steps. Your teacher may review your sentences.</div>
+      <button onClick={back} style={{ ...solidBtn, marginTop: 16 }}>Done</button>
+    </div>
+  );
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
+        <button onClick={back} style={linkBtn}><X size={18} /></button>
+        <div style={{ flex: 1, height: 6, background: C.line, borderRadius: 6, overflow: "hidden" }}><div style={{ width: `${((i + 1) / words.length) * 100}%`, height: "100%", background: C.amber }} /></div>
+        <span style={{ fontSize: 12, color: C.muted }}>{i + 1}/{words.length}</span>
+      </div>
+      <div style={{ fontSize: 13, color: C.muted, marginBottom: 6 }}>Write your own sentence using:</div>
+      <div style={{ fontSize: 22, fontWeight: 500, color: C.amberInk2, marginBottom: 4 }}>{w.word}</div>
+      {w.translation && <div style={{ fontSize: 13, color: C.muted, marginBottom: 12 }}>{w.translation}</div>}
+      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a full sentence…" rows={3} style={{ ...inputStyle, resize: "vertical", lineHeight: 1.5 }} />
+      <button disabled={!text.trim() || busy} onClick={submit} style={{ ...solidBtn, background: C.amber, color: C.amberInk2, marginTop: 10, opacity: text.trim() && !busy ? 1 : 0.4 }}>{busy ? "Saving…" : last ? "Finish unit" : "Next word"} <ArrowRight size={16} /></button>
+      {w.example && <div style={{ fontSize: 12, color: C.muted, marginTop: 12, fontStyle: "italic" }}>Example: "{w.example}"</div>}
+    </div>
+  );
+}
+
+// helpers for vocab quiz
+function shuffleArr(a) { const x = a.slice(); for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[x[i], x[j]] = [x[j], x[i]]; } return x; }
+function useMemoOpts(q, pool) {
+  return React.useMemo(() => {
+    const wrong = shuffleArr(pool.filter((w) => w.id !== q.id && w.translation)).slice(0, 3).map((w) => w.translation);
+    return shuffleArr([q.translation, ...wrong]);
+  }, [q.id]);
 }
 
 // ---------------- shared UI ----------------
