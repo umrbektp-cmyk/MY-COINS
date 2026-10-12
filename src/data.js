@@ -7,6 +7,12 @@ const key = import.meta.env.VITE_SUPABASE_KEY;
 
 export const supabase = createClient(url, key);
 
+// When an admin is "viewing as" a student, this blocks all student-side writes
+// so nothing is ever saved as that student. Set via setReadOnly().
+let READ_ONLY = false;
+export function setReadOnly(v) { READ_ONLY = !!v; }
+function blockedByReadOnly() { return READ_ONLY; }
+
 export function currentCycle(d = new Date()) {
   const m = ["January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December"];
@@ -358,6 +364,7 @@ export async function bulkAddQuestions(roomId, rows) {
 // NOTE: this is the temporary client-side version. Phase B moves the coin
 // grant into a Netlify function so it can't be cheated.
 export async function finishRoom(studentId, roomId, correctCount, totalQ) {
+  if (blockedByReadOnly()) return { paid: 0, firstTime: false };
   const { data: existing } = await supabase
     .from("mc_quiz_progress").select("*")
     .eq("student_id", studentId).eq("room_id", roomId).maybeSingle();
@@ -501,10 +508,11 @@ export const updateAuctionProduct = (id, patch) =>
 export const deleteAuctionProduct = (id) =>
   supabase.from("mc_auction_products").delete().eq("id", id);
 export async function toggleAuctionLike(productId, studentId, liked) {
+  if (blockedByReadOnly()) return { data: null };
   if (liked) return supabase.from("mc_auction_likes").delete().eq("product_id", productId).eq("student_id", studentId);
   return supabase.from("mc_auction_likes").insert({ product_id: productId, student_id: studentId });
 }
-export const addAuctionComment = (productId, studentId, text) =>
+export const addAuctionComment = (productId, studentId, text) => blockedByReadOnly() ? Promise.resolve({ data: null }) :
   supabase.from("mc_auction_comments").insert({ product_id: productId, student_id: studentId, text }).select().single();
 export const deleteAuctionComment = (id) =>
   supabase.from("mc_auction_comments").delete().eq("id", id);
@@ -513,6 +521,7 @@ export const deleteAuctionComment = (id) =>
 // Called when a student leaves a quiz before finishing. Marks the room done
 // with 0 coins so it can't be retried for coins.
 export async function abandonRoom(studentId, roomId, totalQ) {
+  if (blockedByReadOnly()) return;
   const { data: existing } = await supabase
     .from("mc_quiz_progress").select("id,completed").eq("student_id", studentId).eq("room_id", roomId).maybeSingle();
   if (existing?.completed) return; // already done, nothing to lock
@@ -523,6 +532,7 @@ export async function abandonRoom(studentId, roomId, totalQ) {
   }
 }
 export async function abandonPractice(studentId, topicId, totalQ) {
+  if (blockedByReadOnly()) return;
   const { data: existing } = await supabase
     .from("mc_practice_progress").select("id,completed").eq("student_id", studentId).eq("topic_id", topicId).maybeSingle();
   if (existing?.completed) return;
@@ -531,4 +541,48 @@ export async function abandonPractice(studentId, topicId, totalQ) {
   } else {
     await supabase.from("mc_practice_progress").insert({ student_id: studentId, topic_id: topicId, completed: true, coins_earned: 0, best_score: 0, total_q: totalQ });
   }
+}
+
+// ============================================================
+// VOCABULARY SECTION (test — coins OFF via VOCAB_COINS flag)
+// ============================================================
+export const VOCAB_COINS = false; // flip to true after the test week
+
+// Load the vocab book for a student's group (if any), with units, words, progress.
+export async function loadVocab(studentId, groupId) {
+  const { data: book } = await supabase
+    .from("mc_vocab_books").select("*").eq("group_id", groupId).maybeSingle();
+  if (!book) return { book: null, units: [], words: [], progress: [] };
+  const [units, words, progress] = await Promise.all([
+    supabase.from("mc_vocab_units").select("*").eq("book_id", book.id).order("sort_order"),
+    supabase.from("mc_vocab_words").select("*"),
+    supabase.from("mc_vocab_progress").select("*").eq("student_id", studentId),
+  ]);
+  const unitIds = (units.data || []).map((u) => u.id);
+  return {
+    book,
+    units: units.data || [],
+    words: (words.data || []).filter((w) => unitIds.includes(w.unit_id)),
+    progress: progress.data || [],
+  };
+}
+
+async function upsertVocabProgress(studentId, unitId, patch) {
+  const { data: ex } = await supabase.from("mc_vocab_progress")
+    .select("id").eq("student_id", studentId).eq("unit_id", unitId).maybeSingle();
+  if (ex) return supabase.from("mc_vocab_progress").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", ex.id);
+  return supabase.from("mc_vocab_progress").insert({ student_id: studentId, unit_id: unitId, ...patch });
+}
+
+export const markVocabMet = (studentId, unitId) => blockedByReadOnly() ? Promise.resolve() : upsertVocabProgress(studentId, unitId, { met: true });
+export async function finishVocabKnow(studentId, unitId, score, total) {
+  if (blockedByReadOnly()) return { paid: 0 };
+  await upsertVocabProgress(studentId, unitId, { known: true, best_score: score });
+  return { paid: 0 }; // coins off during test
+}
+export async function submitVocabSentence(studentId, wordId, text, unitId, allWordsDone) {
+  if (blockedByReadOnly()) return { ok: false, readOnly: true };
+  await supabase.from("mc_vocab_sentences").insert({ student_id: studentId, word_id: wordId, text });
+  if (allWordsDone) await upsertVocabProgress(studentId, unitId, { used: true });
+  return { ok: true };
 }
