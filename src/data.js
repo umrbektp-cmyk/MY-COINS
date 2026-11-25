@@ -586,3 +586,38 @@ export async function submitVocabSentence(studentId, wordId, text, unitId, allWo
   if (allWordsDone) await upsertVocabProgress(studentId, unitId, { used: true });
   return { ok: true };
 }
+
+// ============================================================
+// AWARDS: rank cards (levels) + badges
+// ============================================================
+export async function loadBadgeTypes() {
+  const { data } = await supabase.from("mc_badge_types").select("*").order("sort_order");
+  return data || [];
+}
+export async function loadAwards(studentId) {
+  const { data } = await supabase.from("mc_awards").select("*").eq("student_id", studentId).order("created_at", { ascending: false });
+  return data || [];
+}
+export async function loadAllAwards() {
+  const { data } = await supabase.from("mc_awards").select("*");
+  return data || [];
+}
+export async function giveAward(studentId, type, value, by) {
+  // avoid exact duplicate (same student+type+value)
+  const { data: ex } = await supabase.from("mc_awards").select("id").eq("student_id", studentId).eq("type", type).eq("value", value).maybeSingle();
+  if (ex) return { ok: true, already: true };
+  const { error } = await supabase.from("mc_awards").insert({ student_id: studentId, type, value, awarded_by: by || null });
+  if (error) throw error;
+  // notify the student
+  const { data: s } = await supabase.from("mc_students").select("tg_id,name").eq("id", studentId).maybeSingle();
+  if (s?.tg_id) {
+    const what = type === "level" ? `${value} level certificate` : "a new badge";
+    sendTelegram(s.tg_id, `🏅 <b>Congratulations!</b>\nYou earned ${what}!\nOpen the app → Rewards to see and share it. 🎉`).catch(() => {});
+  }
+  // owner alert
+  ownerAlert(`🏅 Award given: <b>${s?.name || "student"}</b> · ${type} · ${value}`).catch(() => {});
+  return { ok: true };
+}
+export async function removeAward(id) {
+  return supabase.from("mc_awards").delete().eq("id", id);
+}
