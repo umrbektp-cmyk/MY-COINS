@@ -2015,18 +2015,20 @@ function CardCarousel({ kind, student, level, badge, onClose }) {
   const [i, setI] = useState(0);
   const [busy, setBusy] = useState(false);
   const [imgUrl, setImgUrl] = useState(null); // generated PNG shown full-screen to save
-  const ref = useRef(null);
+  const ref = useRef(null);          // preview (scaled) — not captured
+  const capRef = useRef(null);       // hidden full-size 360x640 node — this is what we capture
   const cur = styles[i][0];
 
   const dl = async () => {
-    if (!ref.current) return;
+    const node = capRef.current || ref.current;
+    if (!node) return;
     setBusy(true);
     try {
       const fn = kind === "level" ? `${(student?.name || "card").replace(/\s+/g, "_")}_${level}.png` : `${(student?.name || "card").replace(/\s+/g, "_")}_${badge?.label || "badge"}.png`;
-      const dataUrl = await makeCardPng(ref.current);
+      const dataUrl = await makeCardPng(node);
       tryDownload(dataUrl, fn);           // works in normal browsers
       setImgUrl(dataUrl);                  // show overlay so Telegram users can long-press to save
-    } catch (e) { alert("Couldn't make the image. Please try again."); }
+    } catch (e) { alert("Couldn't make the image. Just screenshot the card instead 📸"); }
     setBusy(false);
   };
 
@@ -2034,10 +2036,10 @@ function CardCarousel({ kind, student, level, badge, onClose }) {
   if (imgUrl) return (
     <div style={{ padding: 16, textAlign: "center" }}>
       <button onClick={() => setImgUrl(null)} style={{ ...linkBtn, marginBottom: 10 }}><ChevronLeft size={16} /> Back to styles</button>
-      <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 6 }}>Press and hold the image → Save</div>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>On Telegram: long-press → “Save to Gallery”. Then post it to your story 🚀</div>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Press & hold the image → “Save to Gallery”</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>If that doesn’t save it, just <b>screenshot this card</b> 📸</div>
       <img src={imgUrl} alt="Your card" style={{ width: "100%", maxWidth: 320, borderRadius: 16, boxShadow: "0 12px 34px rgba(0,0,0,.25)", display: "block", margin: "0 auto" }} />
-      <div style={{ fontSize: 12, color: C.muted, marginTop: 14 }}>Don’t forget to tag <b>@UmrbekTeacher</b></div>
+      <div style={{ fontSize: 12, color: C.muted, marginTop: 14 }}>Then post it to your story & tag <b>@UmrbekTeacher</b> 🚀</div>
     </div>
   );
 
@@ -2056,6 +2058,11 @@ function CardCarousel({ kind, student, level, badge, onClose }) {
         </div>
       </div>
 
+      {/* hidden full-size node for clean capture (not transformed) */}
+      <div style={{ position: "absolute", left: -10000, top: 0, width: 360, height: 640, pointerEvents: "none" }} aria-hidden>
+        <ShareCard style={cur} kind={kind} student={student} level={level} badge={badge} cardRef={capRef} />
+      </div>
+
       {/* style dots */}
       <div style={{ display: "flex", justifyContent: "center", gap: 8, margin: "14px 0" }}>
         {styles.map(([s, lbl], k) => (
@@ -2068,7 +2075,7 @@ function CardCarousel({ kind, student, level, badge, onClose }) {
         <button onClick={dl} disabled={busy} style={{ ...solidBtn, flex: 2 }}>{busy ? "Making…" : "Get image"} <Download size={16} /></button>
         <button onClick={() => setI((i + 1) % styles.length)} style={{ ...ghostBtn, flex: 1 }}>Next →</button>
       </div>
-      <div style={{ fontSize: 11, color: C.muted, marginTop: 12, textAlign: "center", lineHeight: 1.5 }}>Tip: post it to your Instagram/Telegram story and tag @UmrbekTeacher 🚀</div>
+      <div style={{ fontSize: 11, color: C.muted, marginTop: 12, textAlign: "center", lineHeight: 1.5 }}>Tip: if saving doesn’t work, just <b>screenshot the card</b> 📸 — then post it to your story & tag @UmrbekTeacher 🚀</div>
     </div>
   );
 }
