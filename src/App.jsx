@@ -2118,43 +2118,68 @@ function BadgeIcon({ name, color, size = 22 }) {
 
 // Admin: give awards
 function AdminAwards({ db, me, refresh }) {
-  const [studentId, setStudentId] = useState("");
+  const [groupId, setGroupId] = useState(db.groups[0]?.id || "");
+  const [selected, setSelected] = useState({}); // {studentId: true}
   const [badgeTypes, setBadgeTypes] = useState([]);
   const [tab, setTab] = useState("level");
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => { (async () => setBadgeTypes(await api.loadBadgeTypes()))(); }, []);
-  const flash = (m) => { setToast(m); setTimeout(() => setToast(""), 2200); };
+  const flash = (m) => { setToast(m); setTimeout(() => setToast(""), 2600); };
+
+  const roster = db.students.filter((s) => s.group_id === groupId).sort((a, b) => a.name.localeCompare(b.name));
+  const selectedIds = roster.filter((s) => selected[s.id]).map((s) => s.id);
+  const allOn = roster.length > 0 && selectedIds.length === roster.length;
+
+  const toggle = (id) => setSelected((p) => ({ ...p, [id]: !p[id] }));
+  const toggleAll = () => { if (allOn) setSelected({}); else { const n = {}; roster.forEach((s) => (n[s.id] = true)); setSelected(n); } };
 
   const give = async (type, value) => {
-    if (!studentId) { flash("Pick a student first"); return; }
+    if (selectedIds.length === 0) { flash("Select at least one student"); return; }
     setBusy(true);
-    const r = await api.giveAward(studentId, type, value, me?.id);
+    const r = await api.giveAwardMany(selectedIds, type, value, me?.id);
     setBusy(false);
-    flash(r.already ? "Already has that" : "Awarded ✓");
+    flash(`Awarded to ${r.given}${r.already ? ` (${r.already} already had it)` : ""} ✓`);
+    setSelected({});
     await refresh();
   };
-
-  const groups = db.groups;
-  const studentsByGroup = (gid) => db.students.filter((s) => s.group_id === gid);
 
   return (
     <div style={{ padding: 20 }}>
       <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 2 }}>Give awards</div>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Award a level certificate or a badge. Student can then share it.</div>
-      <Label>Student</Label>
-      <Select value={studentId} onChange={setStudentId} opts={[["", "— pick a student —"], ...db.students.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => [s.id, s.name])]} />
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Pick a group, select students, then give a certificate or badge to all of them.</div>
 
-      <div style={{ display: "flex", gap: 6, background: "#EDECE6", padding: 3, borderRadius: 10, margin: "14px 0" }}>
+      <Label>Group</Label>
+      <Select value={groupId} onChange={(v) => { setGroupId(v); setSelected({}); }} opts={db.groups.map((g) => [g.id, `${g.name} · ${g.branch}`])} />
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "14px 0 8px" }}>
+        <span style={{ fontSize: 13, color: C.ink2 }}><b>{selectedIds.length}</b> selected</span>
+        <button onClick={toggleAll} style={{ ...ghostBtnSm }}>{allOn ? "Clear all" : "Select all"}</button>
+      </div>
+      <div style={{ ...glassCard, overflow: "hidden", maxHeight: 230, overflowY: "auto", marginBottom: 16 }}>
+        {roster.length === 0 && <Empty msg="No students in this group." />}
+        {roster.map((s, i) => { const on = !!selected[s.id];
+          return (
+            <div key={s.id} onClick={() => toggle(s.id)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: i < roster.length - 1 ? `0.5px solid ${C.line}` : "none", cursor: "pointer", background: on ? C.accentBg : "transparent" }}>
+              {on ? <SquareCheck size={19} color={C.accent} /> : <Square size={19} color={C.muted} />}
+              <span style={{ flex: 1, fontSize: 14, fontWeight: on ? 600 : 400 }}>{s.name}</span>
+              <span style={{ fontSize: 12, color: C.muted }}>{s.balance}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ display: "flex", gap: 6, background: "#EDECE6", padding: 3, borderRadius: 10, marginBottom: 14 }}>
         {[["level", "Level certificate"], ["badge", "Badge"]].map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} style={{ flex: 1, border: "none", borderRadius: 8, padding: "8px 0", cursor: "pointer", fontSize: 13, fontWeight: 500, background: tab === k ? C.card : "transparent", color: tab === k ? C.ink : C.ink2 }}>{l}</button>
         ))}
       </div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>Tap one to give it to the {selectedIds.length} selected student{selectedIds.length === 1 ? "" : "s"}.</div>
 
       {tab === "level" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {LEVELS.map((l) => (
-            <button key={l.key} disabled={busy} onClick={() => give("level", l.key)} style={{ ...glassCard, padding: 14, display: "flex", alignItems: "center", gap: 12, cursor: "pointer", border: "none", textAlign: "left", fontFamily: "inherit" }}>
+            <button key={l.key} disabled={busy || selectedIds.length === 0} onClick={() => give("level", l.key)} style={{ ...glassCard, padding: 14, display: "flex", alignItems: "center", gap: 12, cursor: "pointer", border: "none", textAlign: "left", fontFamily: "inherit", opacity: selectedIds.length === 0 ? 0.5 : 1 }}>
               <div style={{ width: 40, height: 40, borderRadius: 10, background: C.amberBg, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, color: C.amberInk2 }}>{l.code}</div>
               <div style={{ flex: 1, fontSize: 14 }}>{l.key}</div>
               <Plus size={18} color={C.accentInk} />
@@ -2164,7 +2189,7 @@ function AdminAwards({ db, me, refresh }) {
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10 }}>
           {badgeTypes.map((b) => (
-            <button key={b.key} disabled={busy} onClick={() => give("badge", b.key)} style={{ ...glassCard, padding: 14, textAlign: "center", cursor: "pointer", border: "none", fontFamily: "inherit" }}>
+            <button key={b.key} disabled={busy || selectedIds.length === 0} onClick={() => give("badge", b.key)} style={{ ...glassCard, padding: 14, textAlign: "center", cursor: "pointer", border: "none", fontFamily: "inherit", opacity: selectedIds.length === 0 ? 0.5 : 1 }}>
               <div style={{ width: 40, height: 40, borderRadius: "50%", background: C.purpleBg, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 8px" }}><BadgeIcon name={b.icon} color={C.purpleInk} /></div>
               <div style={{ fontSize: 13, fontWeight: 500 }}>{b.label}</div>
               <div style={{ fontSize: 10, color: C.muted, marginTop: 2 }}>{b.description}</div>
@@ -2172,6 +2197,7 @@ function AdminAwards({ db, me, refresh }) {
           ))}
         </div>
       )}
+      {busy && <div style={{ fontSize: 12, color: C.muted, marginTop: 10, textAlign: "center" }}>Awarding…</div>}
       {toast && <Toast>{toast}</Toast>}
     </div>
   );
