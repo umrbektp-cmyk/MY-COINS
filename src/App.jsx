@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Bell, Trophy, Gavel, Home as HomeIcon, Target, Check, X, UserPlus, Coins,
   ChevronLeft, ChevronDown, Plus, Users, Square, SquareCheck, Minus, ArrowRight,
   Clock, ShieldCheck, Wallet, CircleCheck, CircleAlert, Send, Calendar, Pencil,
   BarChart3, TrendingUp, Building, ClipboardCheck, CalendarCheck, Loader, Map as MapIcon,
   Trash2, Upload, BookOpen, Gift, Heart, MessageCircle, ChevronRight, Eye,
+  Download, Flame, Mic, Star, Rocket, Award,
 } from "lucide-react";
 import * as api from "./data.js";
 
@@ -42,6 +43,7 @@ export default function App() {
   const refresh = useCallback(async () => {
     try {
       const data = await api.loadEverything();
+      try { window.__db = data; } catch (e) {}
       setDb(data);
       return data;
     } catch (e) { setErr(e.message || String(e)); }
@@ -178,6 +180,7 @@ function StudentApp({ db, identity, refresh, viewOnly = false }) {
         {tab === "auction" && <AuctionView student={student} refresh={refresh} />}
         {tab === "earn-info" && <HowToEarn db={db} back={() => setTab("home")} />}
         {tab === "vocab" && <VocabSection student={student} back={() => setTab("home")} />}
+        {tab === "rewards" && <RewardsSection student={student} db={db} back={() => setTab("home")} />}
         {tab === "history" && <CoinHistory student={student} ledger={ledger} back={() => setTab("home")} />}
         {tab === "attend" && <StudentAttendance student={student} db={db} back={() => setTab("home")} />}
       </div>
@@ -255,8 +258,12 @@ function StudentHome({ student, group, ledger, db, go }) {
       </div>
       <div style={{ display: "flex", gap: 10, marginBottom: 8 }}>
         <MiniTile icon={Gift} label="How to earn coins" tint={C.greenBg} tintInk={C.greenInk} onClick={() => go("earn-info")} />
-        {student.group_id === VOCAB_GROUP_ID && <MiniTile icon={BookOpen} label="Vocabulary" tint={C.accentBg} tintInk={C.accentInk} onClick={() => go("vocab")} />}
+        <MiniTile icon={Award} label="My rewards" tint={C.amberBg} tintInk={C.amberInk2} onClick={() => go("rewards")} />
       </div>
+      {student.group_id === VOCAB_GROUP_ID && <div style={{ display: "flex", gap: 10, marginBottom: 8 }}>
+        <MiniTile icon={BookOpen} label="Vocabulary" tint={C.accentBg} tintInk={C.accentInk} onClick={() => go("vocab")} />
+      </div>}
+      <HomeBadgeRow student={student} go={go} />
     </div>
   );
 }
@@ -855,6 +862,7 @@ function AdminApp({ db, identity, refresh, setViewAsStudent }) {
             ["aQuiz", "Quiz", BookOpen],
             ["aAuction", "Auction", Gift],
             ["aEarn", "Earn", Coins],
+            ["aAwards", "Awards", Award],
             ...(identity.role !== "teacher" ? [["aPeople", "People", UserPlus], ["aSend", "Send", Send]] : []),
           ].map(([k, label, Icon]) => {
             const on = tab === k;
@@ -873,9 +881,10 @@ function AdminApp({ db, identity, refresh, setViewAsStudent }) {
         {tab === "aQuiz" && <AdminQuiz />}
         {tab === "aAuction" && <AdminAuction student={me} />}
         {tab === "aEarn" && <AdminEarnReasons db={db} refresh={refresh} />}
+        {tab === "aAwards" && <AdminAwards db={db} me={me} refresh={refresh} />}
         {tab === "aSend" && <AdminBroadcast />}
       </div>
-      <BottomNav tab={["aPeople", "aAttend", "aQuiz", "aAuction", "aEarn", "aSend"].includes(tab) ? "" : tab} setTab={setTab} items={[
+      <BottomNav tab={["aPeople", "aAttend", "aQuiz", "aAuction", "aEarn", "aAwards", "aSend"].includes(tab) ? "" : tab} setTab={setTab} items={[
         ["aAward", "Award", Coins], ["aPay", "Pay", Wallet], ["aIncome", "Income", BarChart3], ["aGroups", "Groups", Users], ["aRequests", pending ? `Joins (${pending})` : "Joins", Bell],
       ]} />
     </>
@@ -1805,6 +1814,394 @@ function useMemoOpts(q, pool) {
     const wrong = shuffleArr(pool.filter((w) => w.id !== q.id && w.translation)).slice(0, 3).map((w) => w.translation);
     return shuffleArr([q.translation, ...wrong]);
   }, [q.id]);
+}
+
+// ================= REWARDS: rank cards + badges =================
+const LEVELS = [
+  { key: "Beginner", code: "A1", next: "Elementary A2" },
+  { key: "Elementary", code: "A2", next: "Pre-Intermediate B1" },
+  { key: "Pre-Intermediate", code: "B1", next: "Intermediate B2" },
+  { key: "Intermediate", code: "B2", next: "Advanced C1" },
+  { key: "Advanced", code: "C1", next: "IELTS / Mastery" },
+];
+const levelInfo = (k) => LEVELS.find((l) => l.key === k) || LEVELS[0];
+
+// load html-to-image once, from CDN, at click time
+let _h2iPromise = null;
+function loadH2I() {
+  if (window.htmlToImage) return Promise.resolve(window.htmlToImage);
+  if (_h2iPromise) return _h2iPromise;
+  _h2iPromise = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/html-to-image/1.11.11/html-to-image.min.js";
+    s.onload = () => resolve(window.htmlToImage);
+    s.onerror = reject;
+    document.body.appendChild(s);
+  });
+  return _h2iPromise;
+}
+
+async function downloadCardPng(node, filename) {
+  const h2i = await loadH2I();
+  const dataUrl = await h2i.toPng(node, { pixelRatio: 2, cacheBust: true, width: 360, height: 640 });
+  const a = document.createElement("a");
+  a.download = filename;
+  a.href = dataUrl;
+  a.click();
+}
+
+// One card renderer — style x data. Fixed 360x640 (9:16), scaled to fit.
+function ShareCard({ style, kind, student, level, badge, cardRef }) {
+  const li = kind === "level" ? levelInfo(level) : null;
+  const name = student?.name || "Student";
+  const coins = student?.balance ?? 0;
+  const S = { width: 360, height: 640, position: "relative", overflow: "hidden", fontFamily: "'Oswald','Montserrat',sans-serif", color: "#fff", display: "flex", flexDirection: "column", alignItems: "center", padding: "40px 26px 36px", boxSizing: "border-box" };
+  const title = kind === "level" ? li.code : (badge?.label || "Badge");
+  const subtitle = kind === "level" ? `${level} — complete` : (badge?.description || "");
+
+  // shared stat row
+  const stats = (col, lcol) => (
+    <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
+      {[[coins, "COINS"], [rankOfGlobal(student), "RANK"]].map(([v, l], i) => (
+        <div key={i} style={{ border: `1px solid ${col}`, borderRadius: 12, padding: "10px 16px", textAlign: "center", minWidth: 80 }}>
+          <div style={{ fontWeight: 800, fontSize: 24 }}>{v}</div>
+          <div style={{ fontSize: 10, color: lcol, letterSpacing: 1, marginTop: 2 }}>{l}</div>
+        </div>
+      ))}
+    </div>
+  );
+
+  // WHITE
+  if (style === "white") return (
+    <div ref={cardRef} style={{ ...S, color: "#0f2148", background: "radial-gradient(300px 220px at 50% 10%, rgba(120,150,255,.16), rgba(255,255,255,0) 60%), linear-gradient(160deg,#fff,#eef2fb)" }}>
+      <div style={{ letterSpacing: 5, color: "#2d4a86", fontSize: 12, fontWeight: 600 }}>PREMIER · PTC</div>
+      <div style={{ fontSize: 10, letterSpacing: 3, color: "#8a97b5", marginTop: 6 }}>◆ {kind === "level" ? "RANK UNLOCKED" : "BADGE EARNED"} ◆</div>
+      <div style={{ width: 150, height: 150, marginTop: 24, position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ position: "absolute", inset: 0, clipPath: "polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%)", background: "linear-gradient(160deg,#ffd976,#f0a832 48%,#d78f1e,#ffd976)", boxShadow: "0 10px 24px rgba(240,168,50,.4)" }} />
+        <div style={{ position: "absolute", inset: 6, clipPath: "polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%)", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column" }}>
+          <div style={{ fontWeight: 900, fontSize: kind === "level" ? 58 : 30, color: "#122a55", lineHeight: 1, textAlign: "center" }}>{title}</div>
+        </div>
+      </div>
+      <div style={{ fontWeight: 700, fontSize: 30, textTransform: "uppercase", marginTop: 18, textAlign: "center", lineHeight: 1.05 }}>{name}</div>
+      <div style={{ color: "#2d4a86", fontWeight: 700, fontSize: 13, marginTop: 6, letterSpacing: 1, textTransform: "uppercase" }}>{subtitle}</div>
+      {stats("#dbe3f2", "#8a97b5")}
+      <div style={{ marginTop: "auto", textAlign: "center" }}>
+        {kind === "level" && <div style={{ background: "linear-gradient(90deg,#1d60c9,#2d4a86)", color: "#fff", padding: "11px 26px", borderRadius: 40, fontWeight: 600, letterSpacing: 1, fontSize: 14 }}>NEXT: {li.next} →</div>}
+        <div style={{ color: "#2d4a86", fontWeight: 600, marginTop: 12, fontSize: 13 }}>@UmrbekTeacher</div>
+      </div>
+    </div>
+  );
+
+  // NEON PURPLE
+  if (style === "neon") return (
+    <div ref={cardRef} style={{ ...S, background: "radial-gradient(280px 280px at 50% 30%, rgba(120,90,255,.3), rgba(0,0,0,0) 60%), linear-gradient(160deg,#0a0720,#05030f)" }}>
+      <div style={{ letterSpacing: 5, color: "#9d7bff", fontSize: 12 }}>PREMIER · PTC</div>
+      <div style={{ fontSize: 10, letterSpacing: 3, color: "#7b6ab0", marginTop: 6 }}>◆ {kind === "level" ? "RANK UNLOCKED" : "BADGE EARNED"} ◆</div>
+      <div style={{ marginTop: 24, width: 160, height: 160, borderRadius: "50%", border: "3px solid #9d7bff", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 40px rgba(140,90,255,.65), inset 0 0 26px rgba(140,90,255,.18)" }}>
+        <div style={{ fontWeight: 700, fontSize: kind === "level" ? 64 : 30, color: "#fff", textShadow: "0 0 18px rgba(150,100,255,.8)", textAlign: "center", padding: "0 8px", lineHeight: 1 }}>{title}</div>
+      </div>
+      <div style={{ fontWeight: 700, fontSize: 30, textTransform: "uppercase", marginTop: 20, textAlign: "center", textShadow: "0 0 12px rgba(150,100,255,.5)", lineHeight: 1.05 }}>{name}</div>
+      <div style={{ color: "#9d7bff", letterSpacing: 2, marginTop: 6, fontSize: 13, textTransform: "uppercase" }}>{subtitle}</div>
+      {stats("rgba(150,100,255,.4)", "#9d7bff")}
+      <div style={{ marginTop: "auto", textAlign: "center" }}>
+        {kind === "level" && <div style={{ border: "1.5px solid #9d7bff", color: "#c6b8ff", padding: "10px 24px", borderRadius: 30, letterSpacing: 1, fontSize: 13, boxShadow: "0 0 20px rgba(150,100,255,.4)" }}>NEXT: {li.code === "C1" ? "MASTERY" : li.next} →</div>}
+        <div style={{ color: "#9d7bff", marginTop: 12, fontSize: 13 }}>@UmrbekTeacher</div>
+      </div>
+    </div>
+  );
+
+  // HOLO MEMBER CARD
+  if (style === "holo") return (
+    <div ref={cardRef} style={{ ...S, background: "linear-gradient(160deg,#1a1442,#0d0a24)" }}>
+      <div style={{ letterSpacing: 5, color: "#c6b8ff", fontSize: 11, fontWeight: 600 }}>PREMIER · PTC · {kind === "level" ? "MEMBER" : "BADGE"}</div>
+      <div style={{ marginTop: 26, width: 300, height: 188, borderRadius: 18, position: "relative", overflow: "hidden", background: "linear-gradient(120deg,#7b5cff,#d14fd6 30%,#ff8a5c 55%,#5ce1ff 80%,#7b5cff)", boxShadow: "0 18px 44px rgba(123,92,255,.45)" }}>
+        <div style={{ position: "absolute", inset: 0, background: "linear-gradient(115deg,rgba(255,255,255,0) 40%,rgba(255,255,255,.4) 50%,rgba(255,255,255,0) 60%)" }} />
+        <div style={{ position: "absolute", inset: 2, borderRadius: 16, background: "linear-gradient(160deg,rgba(20,15,50,.86),rgba(13,10,36,.92))", padding: "18px 20px", display: "flex", flexDirection: "column" }}>
+          <div style={{ width: 38, height: 28, borderRadius: 6, background: "linear-gradient(135deg,#f6d87a,#c89a3a)" }} />
+          <div style={{ position: "absolute", top: 16, right: 20, fontWeight: 700, fontSize: kind === "level" ? 42 : 22, color: "#fff", textAlign: "right", lineHeight: 1 }}>{title}<div style={{ fontSize: 10, letterSpacing: 2, color: "#c6b8ff", fontWeight: 500 }}>{kind === "level" ? "LEVEL" : ""}</div></div>
+          <div style={{ marginTop: "auto", fontWeight: 700, fontSize: 22, letterSpacing: 1, textTransform: "uppercase" }}>{name}</div>
+          <div style={{ fontSize: 11, color: "#c6b8ff", letterSpacing: 1, marginTop: 2, textTransform: "uppercase" }}>{subtitle}</div>
+        </div>
+      </div>
+      {stats("rgba(198,184,255,.3)", "#9c8fd0")}
+      <div style={{ marginTop: "auto", textAlign: "center" }}>
+        {kind === "level" && <div style={{ background: "linear-gradient(90deg,#7b5cff,#d14fd6)", padding: "11px 26px", borderRadius: 30, letterSpacing: 1, fontSize: 13 }}>NEXT: {li.code === "C1" ? "MASTERY" : li.next} →</div>}
+        <div style={{ color: "#c6b8ff", marginTop: 12, fontSize: 13 }}>@UmrbekTeacher</div>
+      </div>
+    </div>
+  );
+
+  // TICKET / BOARDING PASS
+  if (style === "ticket") return (
+    <div ref={cardRef} style={{ ...S, color: "#13233f", background: "#eef1f6", justifyContent: "center", padding: 0 }}>
+      <div style={{ width: 300, background: "#fff", borderRadius: 20, overflow: "hidden", boxShadow: "0 24px 50px rgba(20,40,80,.18)" }}>
+        <div style={{ background: "linear-gradient(135deg,#102c52,#1d4f99)", color: "#fff", padding: "26px 24px" }}>
+          <div style={{ color: "#9FC3EE", fontSize: 11, letterSpacing: 2 }}>PREMIER · PTC · {kind === "level" ? "LEVEL PASS" : "BADGE"}</div>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginTop: 10 }}>
+            <div style={{ fontWeight: 800, fontSize: kind === "level" ? 64 : 34, lineHeight: .9 }}>{title}</div>
+            {kind === "level" && <div style={{ fontSize: 16, letterSpacing: 2, color: "#E9C072" }}>{level.toUpperCase()}</div>}
+          </div>
+        </div>
+        <div style={{ borderTop: "2px dashed #cdd6e4", position: "relative" }} />
+        <div style={{ padding: 24 }}>
+          <div style={{ fontWeight: 700, fontSize: 26, textTransform: "uppercase" }}>{name}</div>
+          <div style={{ color: "#1d4f99", fontWeight: 600, fontSize: 12, marginTop: 4, textTransform: "uppercase" }}>{subtitle}</div>
+          <div style={{ display: "flex", justifyContent: "space-between", marginTop: 18, textAlign: "center" }}>
+            {[[coins, "COINS"], [rankOfGlobal(student), "RANK"]].map(([v, l], i) => (
+              <div key={i}><div style={{ fontWeight: 800, fontSize: 22 }}>{v}</div><div style={{ fontSize: 11, color: "#8695ad" }}>{l}</div></div>
+            ))}
+          </div>
+          <div style={{ marginTop: 18, height: 36, background: "repeating-linear-gradient(90deg,#13233f 0 3px,#fff 3px 6px,#13233f 6px 8px,#fff 8px 13px)" }} />
+          <div style={{ textAlign: "center", color: "#1d4f99", fontWeight: 600, fontSize: 12, marginTop: 14 }}>@UmrbekTeacher</div>
+        </div>
+      </div>
+    </div>
+  );
+
+  // LADDER (level only — fallback to white for badges)
+  if (style === "ladder" && kind === "level") {
+    const idx = LEVELS.findIndex((l) => l.key === level);
+    const bars = LEVELS.map((l, i) => ({ code: l.code, name: l.key.slice(0, 8), h: 60 + i * 34, state: i < idx ? "done" : i === idx ? "here" : "future" }));
+    return (
+      <div ref={cardRef} style={{ ...S, background: "linear-gradient(160deg,#143258,#0a1d38)", alignItems: "stretch", padding: "36px 26px 30px" }}>
+        <div style={{ letterSpacing: 4, color: "#E9C072", fontSize: 11 }}>PREMIER · PTC</div>
+        <div style={{ fontWeight: 700, fontSize: 26, marginTop: 10 }}>Your journey</div>
+        <div style={{ color: "#9FC3EE", fontSize: 12, marginTop: 4 }}>You completed {level} ({li.code})</div>
+        <div style={{ fontWeight: 700, fontSize: 24, marginTop: 8, fontFamily: "Georgia,serif" }}>{name}</div>
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 7, marginTop: 24, height: 230 }}>
+          {bars.map((b, i) => {
+            const bg = b.state === "done" ? "#1E4578" : b.state === "here" ? "linear-gradient(180deg,#F4D784,#D9A94A)" : "#1C3E6E";
+            const col = b.state === "here" ? "#0f2c52" : b.state === "done" ? "#E9C072" : "#6f93c0";
+            return (
+              <div key={i} style={{ flex: 1, background: bg, height: b.h, borderRadius: "7px 7px 0 0", display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 10, position: "relative" }}>
+                {b.state === "here" && <div style={{ position: "absolute", top: -30, background: "#fff", color: "#0f2c52", fontSize: 9, fontWeight: 700, padding: "4px 8px", borderRadius: 14, whiteSpace: "nowrap" }}>YOU ARE HERE</div>}
+                <div style={{ fontWeight: 700, fontSize: 18, color: col }}>{b.code}</div>
+              </div>
+            );
+          })}
+        </div>
+        <div style={{ marginTop: "auto", textAlign: "center" }}>
+          <div style={{ color: "#F4D784", fontWeight: 700, letterSpacing: 2, fontSize: 15 }}>KEEP CLIMBING →</div>
+          <div style={{ color: "#7FA3CE", fontSize: 12, marginTop: 8 }}>@UmrbekTeacher</div>
+        </div>
+      </div>
+    );
+  }
+
+  // fallback
+  return <ShareCard style="white" kind={kind} student={student} level={level} badge={badge} cardRef={cardRef} />;
+}
+
+// global rank helper for cards
+function rankOfGlobal(student) {
+  try {
+    if (!student || !window.__db) return "—";
+    const ranked = window.__db.students.slice().sort((a, b) => b.balance - a.balance);
+    const i = ranked.findIndex((s) => s.id === student.id);
+    return i >= 0 ? `#${i + 1}` : "—";
+  } catch { return "—"; }
+}
+
+// The carousel: swipe styles, download the chosen one
+function CardCarousel({ kind, student, level, badge, onClose }) {
+  const styles = kind === "level"
+    ? [["white", "Clean"], ["ladder", "Journey"], ["ticket", "Ticket"], ["neon", "Neon"], ["holo", "Holo"]]
+    : [["white", "Clean"], ["neon", "Neon"], ["holo", "Holo"], ["ticket", "Ticket"]];
+  const [i, setI] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const ref = useRef(null);
+  const cur = styles[i][0];
+
+  const dl = async () => {
+    if (!ref.current) return;
+    setBusy(true);
+    try {
+      const fn = kind === "level" ? `${(student?.name || "card").replace(/\s+/g, "_")}_${level}.png` : `${(student?.name || "card").replace(/\s+/g, "_")}_${badge?.label || "badge"}.png`;
+      await downloadCardPng(ref.current, fn);
+    } catch (e) { alert("Couldn't save the image. Try again."); }
+    setBusy(false);
+  };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <button onClick={onClose} style={{ ...linkBtn, marginBottom: 10 }}><ChevronLeft size={16} /> Back</button>
+      <div style={{ fontSize: 16, fontWeight: 500, textAlign: "center", marginBottom: 4 }}>Pick your card</div>
+      <div style={{ fontSize: 12, color: C.muted, textAlign: "center", marginBottom: 14 }}>Swipe styles · download · share to your story</div>
+
+      {/* preview scaled to fit */}
+      <div style={{ display: "flex", justifyContent: "center" }}>
+        <div style={{ width: 270, height: 480, overflow: "hidden", borderRadius: 18, boxShadow: "0 10px 30px rgba(0,0,0,.18)" }}>
+          <div style={{ transform: "scale(0.75)", transformOrigin: "top left", width: 360, height: 640 }}>
+            <ShareCard style={cur} kind={kind} student={student} level={level} badge={badge} cardRef={ref} />
+          </div>
+        </div>
+      </div>
+
+      {/* style dots */}
+      <div style={{ display: "flex", justifyContent: "center", gap: 8, margin: "14px 0" }}>
+        {styles.map(([s, lbl], k) => (
+          <button key={s} onClick={() => setI(k)} style={{ border: `1px solid ${i === k ? C.accent : C.lineStrong}`, background: i === k ? C.accentBg : C.card, color: i === k ? C.accentInk : C.ink2, borderRadius: 20, padding: "6px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "inherit" }}>{lbl}</button>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: 8 }}>
+        <button onClick={() => setI((i - 1 + styles.length) % styles.length)} style={{ ...ghostBtn, flex: 1 }}>← Prev</button>
+        <button onClick={dl} disabled={busy} style={{ ...solidBtn, flex: 2 }}>{busy ? "Saving…" : "Download"} <Download size={16} /></button>
+        <button onClick={() => setI((i + 1) % styles.length)} style={{ ...ghostBtn, flex: 1 }}>Next →</button>
+      </div>
+      <div style={{ fontSize: 11, color: C.muted, marginTop: 12, textAlign: "center", lineHeight: 1.5 }}>Tip: post it to your Instagram/Telegram story and tag @UmrbekTeacher 🚀</div>
+    </div>
+  );
+}
+
+// Student Rewards section
+function RewardsSection({ student, db, back }) {
+  const [awards, setAwards] = useState(null);
+  const [badgeTypes, setBadgeTypes] = useState([]);
+  const [open, setOpen] = useState(null); // {kind, level, badge}
+
+  useEffect(() => { (async () => {
+    setAwards(await api.loadAwards(student.id));
+    setBadgeTypes(await api.loadBadgeTypes());
+  })(); }, [student.id]);
+
+  if (open) return <CardCarousel {...open} student={student} onClose={() => setOpen(null)} />;
+  if (!awards) return <div style={{ padding: 20 }}><Empty msg="Loading…" /></div>;
+
+  const levelAwards = awards.filter((a) => a.type === "level");
+  const badgeAwards = awards.filter((a) => a.type === "badge");
+  const badgeOf = (key) => badgeTypes.find((b) => b.key === key);
+
+  return (
+    <div style={{ padding: 20 }}>
+      <button onClick={back} style={{ ...linkBtn, marginBottom: 14 }}><ChevronLeft size={16} /> Back</button>
+      <div style={{ fontSize: 18, fontWeight: 500 }}>My rewards</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>Tap any reward to make a shareable card.</div>
+
+      <div style={{ fontSize: 13, fontWeight: 600, color: C.accentInk, marginBottom: 8 }}>Level certificates</div>
+      {levelAwards.length === 0 && <Empty msg="No level certificates yet. Finish a level to earn one!" />}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 }}>
+        {levelAwards.map((a) => { const li = levelInfo(a.value);
+          return (
+            <div key={a.id} onClick={() => setOpen({ kind: "level", level: a.value })} style={{ ...glassCard, padding: 14, display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
+              <div style={{ width: 44, height: 44, borderRadius: 12, background: C.amberBg, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, color: C.amberInk2, fontSize: 16 }}>{li.code}</div>
+              <div style={{ flex: 1 }}><div style={{ fontSize: 14, fontWeight: 500 }}>{a.value} — complete</div><div style={{ fontSize: 11, color: C.muted }}>tap to share</div></div>
+              <Download size={18} color={C.muted} />
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ fontSize: 13, fontWeight: 600, color: C.greenInk, marginBottom: 8 }}>Badges</div>
+      {badgeAwards.length === 0 && <Empty msg="No badges yet." />}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10 }}>
+        {badgeAwards.map((a) => { const b = badgeOf(a.value);
+          return (
+            <div key={a.id} onClick={() => setOpen({ kind: "badge", badge: b || { label: a.value, key: a.value } })} style={{ ...glassCard, padding: 14, textAlign: "center", cursor: "pointer" }}>
+              <div style={{ width: 44, height: 44, borderRadius: "50%", background: C.purpleBg, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 8px" }}><BadgeIcon name={b?.icon} color={C.purpleInk} /></div>
+              <div style={{ fontSize: 13, fontWeight: 500 }}>{b?.label || a.value}</div>
+              <div style={{ fontSize: 10, color: C.muted, marginTop: 2 }}>tap to share</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// map badge icon name -> lucide icon we already import
+function BadgeIcon({ name, color, size = 22 }) {
+  const map = { flame: Flame, notebook: BookOpen, microphone: Mic, "calendar-check": CalendarCheck, coin: Coins, trophy: Trophy, book: BookOpen, users: Users, star: Star, rocket: Rocket };
+  const I = map[name] || Award;
+  return <I size={size} color={color} />;
+}
+
+// Admin: give awards
+function AdminAwards({ db, me, refresh }) {
+  const [studentId, setStudentId] = useState("");
+  const [badgeTypes, setBadgeTypes] = useState([]);
+  const [tab, setTab] = useState("level");
+  const [toast, setToast] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { (async () => setBadgeTypes(await api.loadBadgeTypes()))(); }, []);
+  const flash = (m) => { setToast(m); setTimeout(() => setToast(""), 2200); };
+
+  const give = async (type, value) => {
+    if (!studentId) { flash("Pick a student first"); return; }
+    setBusy(true);
+    const r = await api.giveAward(studentId, type, value, me?.id);
+    setBusy(false);
+    flash(r.already ? "Already has that" : "Awarded ✓");
+    await refresh();
+  };
+
+  const groups = db.groups;
+  const studentsByGroup = (gid) => db.students.filter((s) => s.group_id === gid);
+
+  return (
+    <div style={{ padding: 20 }}>
+      <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 2 }}>Give awards</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Award a level certificate or a badge. Student can then share it.</div>
+      <Label>Student</Label>
+      <Select value={studentId} onChange={setStudentId} opts={[["", "— pick a student —"], ...db.students.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => [s.id, s.name])]} />
+
+      <div style={{ display: "flex", gap: 6, background: "#EDECE6", padding: 3, borderRadius: 10, margin: "14px 0" }}>
+        {[["level", "Level certificate"], ["badge", "Badge"]].map(([k, l]) => (
+          <button key={k} onClick={() => setTab(k)} style={{ flex: 1, border: "none", borderRadius: 8, padding: "8px 0", cursor: "pointer", fontSize: 13, fontWeight: 500, background: tab === k ? C.card : "transparent", color: tab === k ? C.ink : C.ink2 }}>{l}</button>
+        ))}
+      </div>
+
+      {tab === "level" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {LEVELS.map((l) => (
+            <button key={l.key} disabled={busy} onClick={() => give("level", l.key)} style={{ ...glassCard, padding: 14, display: "flex", alignItems: "center", gap: 12, cursor: "pointer", border: "none", textAlign: "left", fontFamily: "inherit" }}>
+              <div style={{ width: 40, height: 40, borderRadius: 10, background: C.amberBg, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, color: C.amberInk2 }}>{l.code}</div>
+              <div style={{ flex: 1, fontSize: 14 }}>{l.key}</div>
+              <Plus size={18} color={C.accentInk} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10 }}>
+          {badgeTypes.map((b) => (
+            <button key={b.key} disabled={busy} onClick={() => give("badge", b.key)} style={{ ...glassCard, padding: 14, textAlign: "center", cursor: "pointer", border: "none", fontFamily: "inherit" }}>
+              <div style={{ width: 40, height: 40, borderRadius: "50%", background: C.purpleBg, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 8px" }}><BadgeIcon name={b.icon} color={C.purpleInk} /></div>
+              <div style={{ fontSize: 13, fontWeight: 500 }}>{b.label}</div>
+              <div style={{ fontSize: 10, color: C.muted, marginTop: 2 }}>{b.description}</div>
+            </button>
+          ))}
+        </div>
+      )}
+      {toast && <Toast>{toast}</Toast>}
+    </div>
+  );
+}
+
+
+// Home badge row — quick view of earned badges
+function HomeBadgeRow({ student, go }) {
+  const [awards, setAwards] = useState([]);
+  const [types, setTypes] = useState([]);
+  useEffect(() => { (async () => {
+    setAwards(await api.loadAwards(student.id));
+    setTypes(await api.loadBadgeTypes());
+  })(); }, [student.id]);
+  const badges = awards.filter((a) => a.type === "badge");
+  if (badges.length === 0) return null;
+  const badgeOf = (key) => types.find((b) => b.key === key);
+  return (
+    <div onClick={() => go("rewards")} style={{ ...glassCard, padding: "12px 14px", marginTop: 4, cursor: "pointer" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <span style={{ fontSize: 13, fontWeight: 500 }}>My badges</span>
+        <span style={{ fontSize: 11, color: C.accentInk }}>view all →</span>
+      </div>
+      <div style={{ display: "flex", gap: 10, overflowX: "auto" }}>
+        {badges.slice(0, 8).map((a) => { const b = badgeOf(a.value);
+          return <div key={a.id} title={b?.label} style={{ width: 40, height: 40, borderRadius: "50%", background: C.purpleBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><BadgeIcon name={b?.icon} color={C.purpleInk} size={20} /></div>;
+        })}
+      </div>
+    </div>
+  );
 }
 
 // ---------------- shared UI ----------------
