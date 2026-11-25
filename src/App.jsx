@@ -1841,13 +1841,18 @@ function loadH2I() {
   return _h2iPromise;
 }
 
-async function downloadCardPng(node, filename) {
+async function makeCardPng(node) {
   const h2i = await loadH2I();
-  const dataUrl = await h2i.toPng(node, { pixelRatio: 2, cacheBust: true, width: 360, height: 640 });
-  const a = document.createElement("a");
-  a.download = filename;
-  a.href = dataUrl;
-  a.click();
+  return await h2i.toPng(node, { pixelRatio: 3, cacheBust: true, width: 360, height: 640 });
+}
+// Try a real download; works in normal browsers. Returns true if it likely worked.
+function tryDownload(dataUrl, filename) {
+  try {
+    const a = document.createElement("a");
+    a.download = filename; a.href = dataUrl;
+    document.body.appendChild(a); a.click(); a.remove();
+    return true;
+  } catch (e) { return false; }
 }
 
 // One card renderer — style x data. Fixed 360x640 (9:16), scaled to fit.
@@ -2009,6 +2014,7 @@ function CardCarousel({ kind, student, level, badge, onClose }) {
     : [["white", "Clean"], ["neon", "Neon"], ["holo", "Holo"], ["ticket", "Ticket"]];
   const [i, setI] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [imgUrl, setImgUrl] = useState(null); // generated PNG shown full-screen to save
   const ref = useRef(null);
   const cur = styles[i][0];
 
@@ -2017,16 +2023,29 @@ function CardCarousel({ kind, student, level, badge, onClose }) {
     setBusy(true);
     try {
       const fn = kind === "level" ? `${(student?.name || "card").replace(/\s+/g, "_")}_${level}.png` : `${(student?.name || "card").replace(/\s+/g, "_")}_${badge?.label || "badge"}.png`;
-      await downloadCardPng(ref.current, fn);
-    } catch (e) { alert("Couldn't save the image. Try again."); }
+      const dataUrl = await makeCardPng(ref.current);
+      tryDownload(dataUrl, fn);           // works in normal browsers
+      setImgUrl(dataUrl);                  // show overlay so Telegram users can long-press to save
+    } catch (e) { alert("Couldn't make the image. Please try again."); }
     setBusy(false);
   };
+
+  // Full-screen image overlay: long-press to save (works inside Telegram)
+  if (imgUrl) return (
+    <div style={{ padding: 16, textAlign: "center" }}>
+      <button onClick={() => setImgUrl(null)} style={{ ...linkBtn, marginBottom: 10 }}><ChevronLeft size={16} /> Back to styles</button>
+      <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 6 }}>Press and hold the image → Save</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>On Telegram: long-press → “Save to Gallery”. Then post it to your story 🚀</div>
+      <img src={imgUrl} alt="Your card" style={{ width: "100%", maxWidth: 320, borderRadius: 16, boxShadow: "0 12px 34px rgba(0,0,0,.25)", display: "block", margin: "0 auto" }} />
+      <div style={{ fontSize: 12, color: C.muted, marginTop: 14 }}>Don’t forget to tag <b>@UmrbekTeacher</b></div>
+    </div>
+  );
 
   return (
     <div style={{ padding: 20 }}>
       <button onClick={onClose} style={{ ...linkBtn, marginBottom: 10 }}><ChevronLeft size={16} /> Back</button>
       <div style={{ fontSize: 16, fontWeight: 500, textAlign: "center", marginBottom: 4 }}>Pick your card</div>
-      <div style={{ fontSize: 12, color: C.muted, textAlign: "center", marginBottom: 14 }}>Swipe styles · download · share to your story</div>
+      <div style={{ fontSize: 12, color: C.muted, textAlign: "center", marginBottom: 14 }}>Swipe styles · tap Get image · save to your gallery</div>
 
       {/* preview scaled to fit */}
       <div style={{ display: "flex", justifyContent: "center" }}>
@@ -2046,7 +2065,7 @@ function CardCarousel({ kind, student, level, badge, onClose }) {
 
       <div style={{ display: "flex", gap: 8 }}>
         <button onClick={() => setI((i - 1 + styles.length) % styles.length)} style={{ ...ghostBtn, flex: 1 }}>← Prev</button>
-        <button onClick={dl} disabled={busy} style={{ ...solidBtn, flex: 2 }}>{busy ? "Saving…" : "Download"} <Download size={16} /></button>
+        <button onClick={dl} disabled={busy} style={{ ...solidBtn, flex: 2 }}>{busy ? "Making…" : "Get image"} <Download size={16} /></button>
         <button onClick={() => setI((i + 1) % styles.length)} style={{ ...ghostBtn, flex: 1 }}>Next →</button>
       </div>
       <div style={{ fontSize: 11, color: C.muted, marginTop: 12, textAlign: "center", lineHeight: 1.5 }}>Tip: post it to your Instagram/Telegram story and tag @UmrbekTeacher 🚀</div>
