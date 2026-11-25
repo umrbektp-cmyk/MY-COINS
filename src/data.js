@@ -621,3 +621,12 @@ export async function giveAward(studentId, type, value, by) {
 export async function removeAward(id) {
   return supabase.from("mc_awards").delete().eq("id", id);
 }
+
+export async function giveAwardMany(studentIds, type, value, by) {
+  let given = 0, already = 0;
+  for (const sid of studentIds) {
+    const r = await giveAward(sid, type, value, by);
+    if (r.already) already++; else given++;
+  }
+  return { given, already, total: studentIds.length };
+}
