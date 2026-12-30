@@ -55,6 +55,43 @@ export async function loadEverything() {
   };
 }
 
+// Lean load for the student view: only the data ONE student's screens need,
+// not the whole center. This is what makes the app open fast for students.
+export async function loadForStudent(studentId, groupId) {
+  const [groups, mates, reasons, myLedger, cyclePayments, groupAttendance, history] =
+    await Promise.all([
+      supabase.from("mc_groups").select("*").order("name"),
+      // group roster (for leaderboard + rank) — only this student's group
+      groupId ? supabase.from("mc_students").select("*").eq("group_id", groupId).order("name")
+              : supabase.from("mc_students").select("*").eq("id", studentId),
+      supabase.from("mc_reasons").select("*").order("label"),
+      // only THIS student's coin history
+      supabase.from("mc_ledger").select("*").eq("student_id", studentId).order("created_at", { ascending: false }),
+      // payments only for the current cycle
+      supabase.from("mc_payments").select("*").eq("cycle", currentCycle()),
+      // attendance only for this student's group
+      groupId ? supabase.from("mc_attendance").select("*").eq("group_id", groupId).order("date", { ascending: false })
+              : Promise.resolve({ data: [] }),
+      supabase.from("mc_income_history").select("*").order("cycle"),
+    ]);
+  const bad = [groups, mates, reasons, myLedger, cyclePayments, groupAttendance, history].find((r) => r && r.error);
+  if (bad) throw bad.error;
+
+  return {
+    groups: groups.data,
+    students: mates.data,
+    team: [],
+    reasons: reasons.data.map((r) => r.label),
+    reasonRows: reasons.data,
+    ledger: myLedger.data,
+    payments: cyclePayments.data,
+    attendance: groupAttendance.data,
+    applications: [],
+    history: history.data,
+    cycle: currentCycle(),
+  };
+}
+
 // Live auto-refresh. Calls onChange() whenever coins, students, payments,
 // attendance, or join requests change on the server. Returns an unsubscribe fn.
 export function subscribeToChanges(onChange) {
